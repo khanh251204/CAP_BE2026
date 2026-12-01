@@ -816,8 +816,12 @@ class InventoryService:
 
     def _bom_with_stock(self, user_id: int, product_id: int) -> List[Dict[str, Any]]:
         lines = BomService(self.db).get_lines_by_finished(user_id, [product_id]).get(product_id, [])
+        if not lines:
+            return []
+        material_ids = [line["material_product_id"] for line in lines]
+        stock_map = self.repo.get_latest_stocks_for_user(user_id, material_ids)
         return [
-            {**line, "quantity_in_stock": float(self.repo.get_latest_stock(user_id, line["material_product_id"]))}
+            {**line, "quantity_in_stock": float(stock_map.get(line["material_product_id"], Decimal("0.0")))}
             for line in lines
         ]
 

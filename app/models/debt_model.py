@@ -5,7 +5,8 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Enum,
-    String
+    String,
+    Index
 )
 from sqlalchemy.orm import relationship, synonym
 from datetime import datetime
@@ -15,6 +16,10 @@ from app.configs.database import Base
 
 class Debt(Base):
     __tablename__ = "Debt"
+    __table_args__ = (
+        Index("ix_debt_user_dir_status", "user_id", "direction", "status"),
+        Index("ix_debt_user_created", "user_id", "created_at"),
+    )
 
     debt_id = Column(
         Integer,

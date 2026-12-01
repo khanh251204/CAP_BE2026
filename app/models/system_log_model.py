@@ -125,4 +125,8 @@ class SystemLog(Base):
     # Composite index for rapid query & metrics
     __table_args__ = (
         Index("ix_system_logs_created_at_level", "created_at", "level"),
+        Index("ix_system_logs_level_created", "level", "created_at"),
+        Index("ix_system_logs_step_created", "step", "created_at"),
+        Index("ix_system_logs_level_step_created", "level", "step", "created_at"),
+        Index("ix_system_logs_status_created", "status_code", "created_at"),
     )

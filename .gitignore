@@ -80,3 +80,11 @@ GEMINI.md
 
 # Benchmark OCR
 ocr_benchmark/
+
+# File / thư mục nén (.zip)
+*.zip
+*.zip/
+
+# Công cụ đồng bộ phiên bản cục bộ
+version_sync/
+.versionsync/

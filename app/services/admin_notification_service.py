@@ -30,6 +30,52 @@ def _to_utc(value: Optional[datetime]) -> Optional[datetime]:
     return value.astimezone(timezone.utc)
 
 
+def _resolve_user_map(raw_user_ids: List[str]) -> Dict[str, Dict[str, Optional[str]]]:
+    """Tra cứu tên & email người dùng từ MySQL theo danh sách user_id (1 truy vấn batch)."""
+    numeric_ids = sorted({int(uid) for uid in raw_user_ids if str(uid).isdigit()})
+    if not numeric_ids:
+        return {}
+    try:
+        from app.configs.database import get_db_session
+        from app.models.user_model import User
+
+        sess = get_db_session()
+        try:
+            rows = (
+                sess.query(User.user_id, User.full_name, User.email, User.phone_number)
+                .filter(User.user_id.in_(numeric_ids))
+                .all()
+            )
+            return {
+                str(r.user_id): {
+                    "full_name": r.full_name,
+                    "email": r.email,
+                    "phone_number": r.phone_number,
+                }
+                for r in rows
+            }
+        finally:
+            sess.close()
+    except Exception as exc:
+        logger.debug("[AdminNotification] Không tra được thông tin user từ MySQL: %s", exc)
+        return {}
+
+
+def _attach_recipient_info(items: List[Dict[str, Any]]) -> None:
+    uids = [str(it.get("userId", "")) for it in items if not it.get("isGlobal")]
+    user_map = _resolve_user_map(uids)
+    for it in items:
+        if it.get("isGlobal"):
+            it["recipientName"] = None
+            it["recipientEmail"] = None
+            it["recipientPhone"] = None
+            continue
+        info = user_map.get(str(it.get("userId", "")))
+        it["recipientName"] = info["full_name"] if info else None
+        it["recipientEmail"] = info["email"] if info else None
+        it["recipientPhone"] = info["phone_number"] if info else None
+
+
 def _serialize(doc_id: str, data: dict) -> Dict[str, Any]:
     is_global = str(data.get("userId")) == "ALL"
     read_by = data.get("readByUsers") or []
@@ -123,9 +169,11 @@ class AdminNotificationService:
 
         total = len(items)
         start = (page - 1) * limit
+        page_items = items[start:start + limit]
+        _attach_recipient_info(page_items)
 
         return {
-            "items": items[start:start + limit],
+            "items": page_items,
             "pagination": {
                 "page": page,
                 "limit": limit,
@@ -175,6 +223,7 @@ class AdminNotificationService:
         if result["isGlobal"]:
             result["readByUsers"] = [str(u) for u in data.get("readByUsers") or []]
             result["hiddenByUsers"] = [str(u) for u in data.get("deletedByUsers") or []]
+        _attach_recipient_info([result])
 
         return result
 

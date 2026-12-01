@@ -8,7 +8,8 @@ from sqlalchemy import (
     Numeric,
     Boolean,
     DateTime,
-    Enum
+    Enum,
+    Index
 )
 
 from app.configs.database import Base
@@ -23,6 +24,10 @@ class ProductType(str, PyEnum):
 
 class Product(Base):
     __tablename__ = "Product"
+    __table_args__ = (
+        Index("ix_product_user_active", "user_id", "is_active"),
+        Index("ix_product_user_name", "user_id", "product_name"),
+    )
 
     product_id = Column(
         Integer,

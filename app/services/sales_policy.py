@@ -272,16 +272,77 @@ def resolve_payment(payment: Optional[str], text: Optional[str]) -> Optional[str
     return "PENDING" if is_unpaid_payment(raw_text) else payment
 
 
-def resolve_credit_sale_intent(intent: Optional[str], entities: dict) -> tuple:
+_SUPPLIER_ORG_CUE_RE = re.compile(
+    r"(?<![\wÀ-ỹ])(?:nhà\s+cung\s+cấp|nhà\s+cung\s+cốc|ncc|đại\s+lý|lò\s+mổ|lò\s+thịt|lò\s+bánh|lò\s+bún|lò\s+chả|lò|"
+    r"vựa|trại|mối\s+sỉ|mối|kho\s+sỉ|kho\s+hàng|nhà\s+vườn|xưởng\s+bao\s+bì|cửa\s+hàng\s+phụ\s+tùng|"
+    r"điện\s+lực|cấp\s+nước|cho\s+nợ|nhập\s+nợ|mua\s+nợ|lấy\s+nợ|tiền\s+cọc)(?![\wÀ-ỹ])",
+    re.IGNORECASE,
+)
+
+_SUPPLIER_REPAY_CUE_RE = re.compile(
+    r"(?<![\wÀ-ỹ])(?:trả\s+nợ|trả\s+tiền\s+cho|thanh\s+toán\s+cho|thanh\s+toán\s+nợ|"
+    r"(?:tôi|tui|em|mình)\s+(?:trả|thanh\s+toán))(?![\wÀ-ỹ])",
+    re.IGNORECASE,
+)
+
+_UNPAID_DEFER_CUE_RE = re.compile(
+    r"(?<![\wÀ-ỹ])(?:chưa\s+trả|trả\s+sau|trả\s+trước|đưa\s+trước|còn\s+lại|tuần\s+sau\s+trả|mai\s+trả)(?![\wÀ-ỹ])",
+    re.IGNORECASE,
+)
+
+_CUSTOMER_REPAY_START_RE = re.compile(
+    r"^\s*(?:thu\s+nợ|thu\s+lợ|thu\s+tiền\s+nợ)(?![\wÀ-ỹ])",
+    re.IGNORECASE,
+)
+
+_SUBJECT_REPAY_RE = re.compile(
+    r"^\s*(?!(?:trả|thanh\s+toán|tôi|tui|em|mình)\b)(.+?)\s+(?:trả\s+nợ|thanh\s+toán\s+nợ)(?![\wÀ-ỹ])",
+    re.IGNORECASE,
+)
+
+
+def resolve_credit_sale_intent(intent: Optional[str], entities: dict, text: Optional[str] = None) -> tuple:
     """
-    "Ghi nợ chị Lan 5 thùng bia" là bán hàng chưa thu tiền: phải đi qua ban_hang để có
-    Transaction_Detail + xuất kho OUT + Debt trong cùng một transaction.
-    khach_ghi_no chỉ dành cho ghi nợ tiền không kèm hàng (không trừ kho).
-    Trả về (intent, entities) sau khi chuẩn hóa.
+    Chuẩn hóa chiều công nợ và đơn bán/mua chịu kèm hàng:
+    1. Phân định ghi_no_nha_cung_cap vs tra_no_nha_cung_cap vs khach_ghi_no, và tra_no_nha_cung_cap vs thu_no_khach
+       dựa trên dấu hiệu ngôn ngữ rõ ràng trong câu gốc (nếu có truyền `text`).
+    2. "Ghi nợ chị Lan 5 thùng bia" là bán hàng chưa thu tiền: phải đi qua ban_hang để có
+       Transaction_Detail + xuất kho OUT + Debt trong cùng một transaction.
     """
-    if intent in _CUSTOMER_DEBT_INTENTS and entities.get("product") and entities.get("quantity"):
+    raw_t = (text or "").strip()
+    if raw_t:
+        if intent in ("ghi_no_nha_cung_cap", "ghi_no_ncc", "ncc_ghi_no"):
+            if (
+                _SUPPLIER_REPAY_CUE_RE.search(raw_t)
+                and not _UNPAID_DEFER_CUE_RE.search(raw_t)
+                and not _CUSTOMER_REPAY_START_RE.search(raw_t)
+                and (
+                    _SUPPLIER_ORG_CUE_RE.search(raw_t)
+                    or re.match(r"^\s*(?:trả\s+nợ\s+cho|(?:tôi|tui|em|mình)\s+(?:trả|thanh\s+toán))", raw_t, re.IGNORECASE)
+                )
+            ):
+                intent = "tra_no_nha_cung_cap"
+            elif not _SUPPLIER_ORG_CUE_RE.search(raw_t) and re.search(
+                r"(?<![\wÀ-ỹ])(?:ghi\s+nợ|ghi\s+sổ|còn\s+nợ|khách)(?![\wÀ-ỹ])", raw_t, re.IGNORECASE
+            ):
+                if entities.get("supplier") and not entities.get("customer"):
+                    entities = {**entities, "customer": entities.get("supplier"), "supplier": None}
+                intent = "khach_ghi_no"
+        elif intent in ("tra_no_nha_cung_cap", "tra_no_ncc"):
+            if not _SUPPLIER_ORG_CUE_RE.search(raw_t) and (
+                _CUSTOMER_REPAY_START_RE.search(raw_t) or _SUBJECT_REPAY_RE.search(raw_t)
+            ):
+                if entities.get("supplier") and not entities.get("customer"):
+                    entities = {**entities, "customer": entities.get("supplier"), "supplier": None}
+                intent = "thu_no_khach"
+
+    has_items = isinstance(entities.get("items"), list) and len(entities["items"]) > 0
+    if intent in _CUSTOMER_DEBT_INTENTS and ((entities.get("product") and entities.get("quantity")) or has_items):
         payment = entities.get("payment")
         return "ban_hang", {**entities, "payment": payment if is_unpaid_payment(payment) else "PENDING"}
+    if intent in ("ghi_no_nha_cung_cap", "ghi_no_ncc", "ncc_ghi_no") and ((entities.get("product") and entities.get("quantity")) or has_items):
+        payment = entities.get("payment")
+        return "mua_hang", {**entities, "payment": payment if is_unpaid_payment(payment) else "PENDING"}
     return intent, entities
 
 
@@ -309,19 +370,56 @@ def order_total(total_price: Any, unit_price: Any, quantity: Any) -> Optional[fl
         return None
 
 
-def resolve_total_price(intent: Optional[str], entities: dict) -> dict:
+_PER_UNIT_PRICE_RE = re.compile(
+    r"(?:"
+    r"(?:\bđồng\b|\bk\b|\bngàn\b|\bnghìn\b|\btriệu\b|\btrăm\b|\bcủ\b|\bxị\b|\bcành\b)\s*"
+    r"(?:mỗi|từng|1|một|/|trên)\s*"
+    r"(?:kg|ký|kí|cân|lạng|g|gam|gram|lít|lit|l|ml|tạ|tấn|"
+    r"bao|thùng|hộp|gói|chai|lon|ly|cốc|chén|ổ|bó|quả|trái|củ|con|cái|"
+    r"tô|bát|dĩa|đĩa|phần|suất|túi|bịch|vỉ|lốc|hũ|viên|cuốn|cặp|đôi|bộ|mét|m|khay|két|giỏ|chục|đơn\s*vị)\b"
+    r"|/\s*(?:kg|ký|kí|cân|lạng|g|gam|gram|lít|lit|l|ml|tạ|tấn|"
+    r"bao|thùng|hộp|gói|chai|lon|ly|cốc|chén|ổ|bó|quả|trái|củ|con|cái|"
+    r"tô|bát|dĩa|đĩa|phần|suất|túi|bịch|vỉ|lốc|hũ|viên|cuốn|cặp|đôi|bộ|mét|m|khay|két|giỏ)\b"
+    r"|\b(?:mỗi|từng)\s+(?:kg|ký|kí|cân|lạng|bao|thùng|hộp|gói|chai|lon|ly|cốc|ổ|bó|quả|trái|con|cái|tô|bát|dĩa|đĩa|phần|suất|vỉ|lốc|khay|két|giỏ)\b"
+    r"|\b(?:đơn\s+giá|giá\s+lẻ)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def resolve_total_price(intent: Optional[str], entities: dict, text: Optional[str] = None) -> dict:
     """
-    LLM chỉ trích xuất total_price, backend tự tính đơn giá bằng Decimal (không để LLM làm tròn sai).
-    - Nghiệp vụ hàng hóa: chưa có price, có total_price và quantity > 0 -> price = total_price / quantity.
+    Phân biệt đơn giá (price) vs tổng tiền (total_price) và tự chia bằng Decimal khi cần:
+    - Nếu câu có dấu hiệu đơn giá ("5k mỗi kí", "30k/kg", "25000 đồng một ly") -> giữ nguyên price, KHÔNG chia.
+    - Nếu câu KHÔNG có dấu hiệu đơn giá và có quantity != 1 ("Nhập 300 kg thịt heo giá 1.5 triệu")
+      -> hiểu số tiền là total_price, tự chia: price = total_price / quantity.
     - Nghiệp vụ chỉ có tiền (chi_phi, thu/trả nợ...): chưa có price -> price = total_price.
     - khach_ghi_no tự xử lý total_price trong handler, giữ nguyên.
     """
     from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
+    if intent in ("khach_ghi_no", "ghi_no_khach_hang"):
+        return entities
+
+    has_goods = bool(entities.get("product")) and entities.get("quantity") not in (None, "")
+    if text and text.strip() and (intent in _GOODS_INTENTS or has_goods):
+        is_per_unit = bool(_PER_UNIT_PRICE_RE.search(text))
+        if is_per_unit:
+            if entities.get("price") in (None, "") and entities.get("total_price") not in (None, ""):
+                return {**entities, "price": entities.get("total_price"), "total_price": None}
+            return entities
+        else:
+            if entities.get("total_price") in (None, "") and entities.get("price") not in (None, ""):
+                try:
+                    qty_chk = Decimal(str(entities.get("quantity")))
+                    price_chk = Decimal(str(entities.get("price")))
+                    if qty_chk > 0 and qty_chk != Decimal("1") and price_chk > 0:
+                        entities = {**entities, "total_price": entities.get("price"), "price": None}
+                except (InvalidOperation, ValueError, TypeError):
+                    pass
+
     total = entities.get("total_price")
     if total in (None, "") or entities.get("price") not in (None, ""):
-        return entities
-    if intent in ("khach_ghi_no", "ghi_no_khach_hang"):
         return entities
 
     try:

@@ -325,19 +325,53 @@ class AgentConfirmService:
             ("payment_status", "payment_status", "payment"),
             ("amount_paid", "amount_paid", "amount_paid"),
             ("amount", "amount", "amount"),
+            ("category_name", "category_name", "category"),
         ]
+
+        corr_aliases = {
+            "product_name": ("product_name", "product"),
+            "unit_price": ("unit_price", "price"),
+            "customer_name": ("customer_name", "customer"),
+            "supplier_name": ("supplier_name", "supplier"),
+            "payment_status": ("payment_status", "payment"),
+            "category_name": ("category_name", "category"),
+        }
+
+        def _is_empty(val: Any) -> bool:
+            return val is None or (isinstance(val, str) and not val.strip())
 
         for p_key, c_key, label in fields_to_check:
             orig_val = pending_payload.get(p_key)
             new_val = payload.get(c_key)
-            if orig_val is not None and new_val is not None:
-                if isinstance(orig_val, (int, float)) and isinstance(new_val, (int, float)):
+
+            if orig_val is None and new_val in (0, 0.0) and c_key in ("quantity", "unit_price"):
+                touched = any(k in corr_dict and corr_dict[k] is not None for k in corr_aliases.get(c_key, (c_key,)))
+                if not touched:
+                    continue
+
+            if _is_empty(orig_val) and _is_empty(new_val):
+                continue
+            if _is_empty(orig_val) != _is_empty(new_val):
+                diff_ai[label] = orig_val
+                diff_corr[label] = new_val
+                continue
+
+            try:
+                if isinstance(orig_val, (int, float, Decimal)) or isinstance(new_val, (int, float, Decimal)):
                     if abs(float(orig_val) - float(new_val)) > 1e-4:
                         diff_ai[label] = orig_val
                         diff_corr[label] = new_val
-                elif str(orig_val).strip().lower() != str(new_val).strip().lower():
-                    diff_ai[label] = orig_val
-                    diff_corr[label] = new_val
+                    continue
+            except (TypeError, ValueError):
+                pass
+
+            if str(orig_val).strip().lower() != str(new_val).strip().lower():
+                diff_ai[label] = orig_val
+                diff_corr[label] = new_val
+
+        if corr_dict.get("intent") and str(corr_dict["intent"]).strip().lower() != str(intent).strip().lower():
+            diff_ai["intent"] = intent
+            diff_corr["intent"] = corr_dict["intent"]
 
         # Đơn nhiều dòng: ghi lại các dòng bị sửa để Data Lake học được lỗi tách sản phẩm / số lượng / giá
         if pending_payload.get("items") and payload.get("items"):

@@ -33,6 +33,14 @@ class AdminProductOwnerInfo(BaseModel):
     role: Optional[str] = Field(None, description="Vai trò tài khoản (user, admin, owner)")
 
 
+class AdminProductBomItem(BaseModel):
+    bom_id: int = Field(..., description="ID định mức")
+    material_product_id: int = Field(..., description="ID nguyên liệu")
+    material_name: str = Field(..., description="Tên nguyên liệu")
+    quantity_per_unit: float = Field(..., description="Định lượng cho 1 đơn vị thành phẩm")
+    unit: Optional[str] = Field(None, description="Đơn vị tính nguyên liệu")
+
+
 class AdminProductListItem(BaseModel):
     product_id: int = Field(..., description="ID sản phẩm")
     user_id: int = Field(..., description="ID người dùng sở hữu")
@@ -52,6 +60,7 @@ class AdminProductListItem(BaseModel):
     min_quantity: Optional[float] = Field(0.0, description="Ngưỡng tồn kho tối thiểu")
     is_active: bool = Field(True, description="Trạng thái hoạt động (True = Active, False = Inactive)")
     stock_quantity: float = Field(0.0, description="Tồn kho thực tế hiện tại")
+    bom_items: List[AdminProductBomItem] = Field(default_factory=list, description="Định lượng nguyên liệu (BOM) nếu có")
     created_at: Optional[datetime] = Field(None, description="Thời điểm tạo")
     updated_at: Optional[datetime] = Field(None, description="Thời điểm cập nhật")
 

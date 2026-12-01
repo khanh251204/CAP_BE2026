@@ -27,3 +27,4 @@ class FormDraftRequest(BaseModel):
     payment: Optional[str] = Field(None, description="cash | transfer | card | debt")
     note: Optional[str] = Field(None, max_length=300)
     date: Optional[str] = Field(None, description="YYYY-MM-DD, mặc định hôm nay")
+    voice_id: Optional[int] = Field(None, description="ID bản ghi Voice_Record nếu biểu mẫu được mở để sửa lệnh giọng nói")

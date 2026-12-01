@@ -66,12 +66,14 @@ class AdminDatasetService:
             llm_data = AdminVoiceAiService._extract_llm_data(record.llm_output)
             correction = AdminVoiceAiService._detect_user_correction(llm_data, transaction, db, voice_id=record.voice_id)
 
-            # Phân loại dữ liệu Data Lake
-            # DATASET chỉ tính các mẫu đã xác nhận thành công (SUCCESS)
+            # Phân loại dữ liệu Data Lake: một giao dịch SUCCESS có sửa tay thuộc CẢ FEEDBACK lẫn DATASET
+            raw_intent = record.intent or intent_name or llm_data.get("intent")
             is_success = (record.status == "SUCCESS") or (bool(record.transaction_id) and record.status != "FAILED")
-            if correction:
+            in_feedback = bool(correction)
+            in_dataset = bool(is_success and record.transcript and raw_intent)
+            if in_feedback:
                 classified_type = "FEEDBACK"
-            elif is_success and record.transcript and (record.intent or intent_name or llm_data.get("intent")):
+            elif in_dataset:
                 classified_type = "DATASET"
             elif record.transcript or record.llm_output:
                 classified_type = "PROCESSED"
@@ -83,8 +85,10 @@ class AdminDatasetService:
                     matches = bool(record.audio_path) or classified_type == "RAW"
                 elif target_type == "PROCESSED":
                     matches = bool(record.transcript or record.llm_output) or classified_type == "PROCESSED"
+                elif target_type == "FEEDBACK":
+                    matches = in_feedback
                 elif target_type == "DATASET":
-                    matches = bool(is_success and record.transcript)
+                    matches = in_dataset
                 else:
                     matches = classified_type == target_type
                 if not matches:
@@ -241,13 +245,11 @@ class AdminDatasetService:
             .all()
         status_map = {row[0]: row[1] for row in status_rows if row[0]}
 
-        # Correction count: bản ghi từ bảng User_Correction hoặc fallback
+        # Correction count: số bản ghi thực sự có sửa đổi trong bảng User_Correction
         from app.models.user_correction_model import UserCorrection
-        corr_count = db.query(func.count(func.distinct(UserCorrection.voice_record_id))).scalar()
-        if not corr_count:
-            corr_count = db.query(func.count(VoiceRecord.voice_id)).filter(
-                VoiceRecord.transaction_id.isnot(None)
-            ).scalar() or 0
+        corr_count = db.query(func.count(func.distinct(UserCorrection.voice_record_id))).filter(
+            UserCorrection.voice_record_id.isnot(None)
+        ).scalar() or 0
 
         return AdminDatasetSummaryResponse(
             total_records=total,

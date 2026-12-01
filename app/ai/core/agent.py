@@ -289,7 +289,7 @@ class Agent:
         # 6b. Bán nợ có hàng (product + quantity) luôn đi qua ban_hang để trừ kho,
         # kể cả khi LLM phân loại là khach_ghi_no
         llm_intent = intent
-        intent, entities = resolve_credit_sale_intent(intent, entities)
+        intent, entities = resolve_credit_sale_intent(intent, entities, None if structured else input_to_model)
         # LLM tự đoán quantity (vd "Bán lốc sữa chua 50000" -> 1): bỏ đi để validator hỏi lại số lượng.
         # Phải chạy trước resolve_total_price, nếu không đơn giá bị tính từ số lượng đoán.
         guessed_qty = entities.get("quantity")
@@ -303,7 +303,7 @@ class Agent:
         # "mới trả 20k", "đưa trước 200k còn lại ghi nợ", "trả một nửa" -> số tiền / tỉ lệ đã trả (phần còn lại ghi nợ)
         if not structured:
             entities = resolve_amount_paid(intent, entities, input_to_model)
-        entities = resolve_total_price(intent, entities)
+        entities = resolve_total_price(intent, entities, input_to_model)
         llm_payment = (analysis.get("entities") or {}).get("payment")
         paid_found = entities.get("amount_paid") is not None or entities.get("amount_paid_ratio") is not None
         if (

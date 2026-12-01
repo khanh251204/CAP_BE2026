@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Text, Numeric, DateTime, ForeignKey, Enum
+from sqlalchemy import Column, Integer, String, Text, Numeric, DateTime, ForeignKey, Enum, Index
 from datetime import datetime
 from app.configs.database import Base
 from sqlalchemy.orm import relationship
@@ -6,6 +6,10 @@ from sqlalchemy.orm import relationship
 
 class InventoryTransaction(Base):
     __tablename__ = "Inventory_Transaction"
+    __table_args__ = (
+        Index("ix_inv_tx_user_product_created", "user_id", "product_id", "created_at"),
+        Index("ix_inv_tx_user_type_created", "user_id", "inventory_type", "created_at"),
+    )
 
     inventory_transaction_id = Column(
         Integer,

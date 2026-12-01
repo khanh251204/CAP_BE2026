@@ -67,6 +67,11 @@ from pydantic import BaseModel, Field
 
 class SubscribePlanRequest(BaseModel):
     plan_code: str = Field(..., min_length=1, max_length=64, description="Mã gói AI muốn đăng ký (vd: basic_50k, standard, pro)")
+    billing_cycle: Optional[str] = Field("monthly", description="Chu kỳ thanh toán: monthly (30 ngày) hoặc yearly (365 ngày)")
+    payment_provider: Optional[str] = Field("google_play", description="Cổng thanh toán: google_play")
+    google_play_product_id: Optional[str] = Field(None, max_length=128, description="Mã SKU subscription trên Google Play Console")
+    purchase_token: Optional[str] = Field(None, max_length=512, description="Purchase token từ Google Play BillingClient")
+    order_id: Optional[str] = Field(None, max_length=128, description="Mã đơn hàng Google Play (GPA.xxxx-...)")
 
 
 @router.get("/agent/features", dependencies=[Depends(require_permission("voice:use"))])
@@ -98,6 +103,10 @@ def get_my_ai_features(
             "intent_count": len(effective),
             "allow_multi_item": cfg.allow_multi_item,
             "allow_ocr": cfg.allow_ocr,
+            "subscribed_at": cfg.subscribed_at.isoformat() if cfg.subscribed_at else None,
+            "expires_at": cfg.expires_at.isoformat() if cfg.expires_at else None,
+            "days_remaining": cfg.days_remaining,
+            "subscription_status": cfg.subscription_status,
         },
     }
 
@@ -149,6 +158,10 @@ def list_available_ai_plans(
                 "effective_intents": current_effective,
                 "allow_multi_item": cfg.allow_multi_item,
                 "allow_ocr": cfg.allow_ocr,
+                "subscribed_at": cfg.subscribed_at.isoformat() if cfg.subscribed_at else None,
+                "expires_at": cfg.expires_at.isoformat() if cfg.expires_at else None,
+                "days_remaining": cfg.days_remaining,
+                "subscription_status": cfg.subscription_status,
             },
             "plans": subscribable,
         },
@@ -183,12 +196,21 @@ def subscribe_ai_plan(
         )
 
     plan = plans_map[code]
+    cycle = (body.billing_cycle or "monthly").strip().lower()
+    duration_days = 365 if cycle == "yearly" else 30
+    provider = (body.payment_provider or "google_play").strip().lower()
+    note_parts = [f"Đăng ký gói {plan['name']} ({'1 năm' if duration_days == 365 else '1 tháng'}) qua {provider}"]
+    if body.order_id:
+        note_parts.append(f"Order: {body.order_id}")
+
     updated = ai_feature_service.set_user_ai_feature(
         db=db,
         user_id=current_user_id,
         plan_code=code,
-        note=f"Đăng ký gói {plan['name']} trên Mobile",
+        note=" | ".join(note_parts),
         admin_id=current_user_id,
+        duration_days=duration_days,
+        send_confirmation_email=True,
     )
     if not updated:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy tài khoản")
@@ -196,8 +218,18 @@ def subscribe_ai_plan(
     log_event(
         level="INFO",
         step="OTHER",
-        message=f"Người dùng đăng ký gói AI '{plan['name']}' ({code})",
-        detail={"plan_code": code, "price_vnd": plan.get("price_vnd", 0)},
+        message=f"Người dùng đăng ký gói AI '{plan['name']}' ({code}) qua {provider}",
+        detail={
+            "plan_code": code,
+            "billing_cycle": cycle,
+            "duration_days": duration_days,
+            "payment_provider": provider,
+            "google_play_product_id": body.google_play_product_id,
+            "order_id": body.order_id,
+            "has_purchase_token": bool(body.purchase_token),
+            "price_vnd": plan.get("price_vnd", 0),
+            "expires_at": updated.get("expires_at"),
+        },
         user_id=current_user_id,
         status_code=200,
         api_path="/api/v1/agent/plans/subscribe",
@@ -205,7 +237,7 @@ def subscribe_ai_plan(
 
     return {
         "success": True,
-        "message": f"Đã kích hoạt {plan['name']} thành công!",
+        "message": f"Đã kích hoạt {plan['name']} thành công! Email xác nhận đã được gửi tới hộp thư của bạn.",
         "data": {
             "plan_code": updated["plan_code"],
             "plan_name": plan["name"],
@@ -213,6 +245,10 @@ def subscribe_ai_plan(
             "effective_intents": updated["effective_intents"],
             "allow_multi_item": updated["allow_multi_item"],
             "allow_ocr": updated["allow_ocr"],
+            "subscribed_at": updated.get("subscribed_at"),
+            "expires_at": updated.get("expires_at"),
+            "days_remaining": updated.get("days_remaining"),
+            "subscription_status": updated.get("subscription_status"),
         },
     }
 
@@ -226,6 +262,11 @@ async def voice_transaction(
 ):
 
     try:
+        prev_voice_ctx = (
+            SessionStoreService.get_confirmation(f"voice_ctx:{current_user_id}")
+            if not request.voice_id
+            else None
+        )
 
         result = await transaction_agent.run(
             user_id=current_user_id,
@@ -319,13 +360,52 @@ async def voice_transaction(
 
             await asyncio.to_thread(_log_llm_token_usage)
 
-        SessionStoreService.update_confirmation(
-            current_user_id,
-            {
-                "voice_id": request.voice_id if request.voice_id else None,
-                "input_method": input_method_val
-            }
+        mcp_res_top = result.get("mcp_result") if isinstance(result, dict) else None
+        is_ai_failed = bool(
+            not result.get("success")
+            or (
+                isinstance(mcp_res_top, dict)
+                and (mcp_res_top.get("success") is False or mcp_res_top.get("status") in ("error", "need_information"))
+            )
         )
+
+        if request.voice_id:
+            SessionStoreService.save_confirmation(
+                session_key=f"voice_ctx:{current_user_id}",
+                data={
+                    "voice_id": request.voice_id,
+                    "ai_intent": result.get("intent"),
+                    "ai_entities": ((result.get("analysis") or {}).get("entities") if isinstance(result.get("analysis"), dict) else None) or {},
+                    "ai_payload": mcp_res_top.get("payload") if isinstance(mcp_res_top, dict) else None,
+                    "failed": is_ai_failed,
+                },
+                user_id=current_user_id,
+                ttl_seconds=300,
+            )
+            SessionStoreService.update_confirmation(
+                current_user_id,
+                {
+                    "voice_id": request.voice_id,
+                    "input_method": "VOICE",
+                },
+            )
+        elif prev_voice_ctx and prev_voice_ctx.get("voice_id") and prev_voice_ctx.get("failed"):
+            SessionStoreService.update_confirmation(
+                current_user_id,
+                {
+                    "voice_id": prev_voice_ctx["voice_id"],
+                    "input_method": "VOICE",
+                    "original_ai_snapshot": prev_voice_ctx,
+                },
+            )
+        else:
+            SessionStoreService.update_confirmation(
+                current_user_id,
+                {
+                    "voice_id": None,
+                    "input_method": input_method_val,
+                },
+            )
 
         return result
 
@@ -409,6 +489,82 @@ def _resolve_account_id(db: Session, user_id: int, payload: dict) -> int:
     return account.account_id
 
 
+def _compute_snapshot_diff(
+    orig_snap: dict,
+    final_intent: str,
+    final_payload: dict,
+) -> tuple[dict, str]:
+    """So sánh kết quả AI ban đầu (trước khi mở biểu mẫu / gõ lại) với bản người dùng xác nhận cuối cùng."""
+    diff_ai: dict[str, Any] = {}
+    diff_corr: dict[str, Any] = {}
+
+    ai_intent = orig_snap.get("ai_intent")
+    if ai_intent and final_intent and str(ai_intent).strip().lower() != str(final_intent).strip().lower():
+        diff_ai["intent"] = ai_intent
+        diff_corr["intent"] = final_intent
+
+    ai_payload = orig_snap.get("ai_payload") if isinstance(orig_snap.get("ai_payload"), dict) else {}
+    ai_entities = orig_snap.get("ai_entities") if isinstance(orig_snap.get("ai_entities"), dict) else {}
+
+    def _empty(v: Any) -> bool:
+        return v is None or (isinstance(v, str) and not v.strip())
+
+    def _ai_val(p_key: str, e_key: str) -> Any:
+        if p_key in ai_payload and ai_payload[p_key] is not None:
+            return ai_payload[p_key]
+        return ai_entities.get(e_key)
+
+    field_pairs = [
+        ("product_name", "product", "product"),
+        ("quantity", "quantity", "quantity"),
+        ("unit_price", "price", "price"),
+        ("unit", "unit", "unit"),
+        ("customer_name", "customer", "customer"),
+        ("supplier_name", "supplier", "supplier"),
+        ("payment_status", "payment", "payment"),
+        ("category_name", "category", "category"),
+        ("amount", "price", "amount"),
+    ]
+    for p_key, e_key, label in field_pairs:
+        ov = _ai_val(p_key, e_key)
+        nv = final_payload.get(p_key)
+        if p_key == "amount" and nv is None:
+            continue
+        if p_key == "unit_price" and final_intent in ("chi_phi", "chi_tien", "thu_no_khach", "tra_no_nha_cung_cap", "khach_ghi_no", "ghi_no_nha_cung_cap") and nv in (None, 0, 0.0):
+            continue
+        if _empty(ov) and _empty(nv):
+            continue
+        if _empty(ov) != _empty(nv):
+            if nv in (0, 0.0) and _empty(ov):
+                continue
+            diff_ai[label] = ov
+            diff_corr[label] = nv
+            continue
+        try:
+            if isinstance(ov, (int, float)) or isinstance(nv, (int, float)):
+                if abs(float(ov) - float(nv)) > 1e-4:
+                    diff_ai[label] = ov
+                    diff_corr[label] = nv
+                continue
+        except (TypeError, ValueError):
+            pass
+        if str(ov).strip().lower() != str(nv).strip().lower():
+            diff_ai[label] = ov
+            diff_corr[label] = nv
+
+    changed = list(diff_ai.keys())
+    if not changed:
+        ctype = "CONFIRM_WITHOUT_CHANGE"
+    elif "intent" in changed and len(changed) == 1:
+        ctype = "INTENT_CORRECTION"
+    elif len(changed) == 1:
+        ctype = "FIELD_CORRECTION"
+    else:
+        ctype = "MULTI_FIELD_CORRECTION"
+
+    return {"ai": diff_ai, "correction": diff_corr}, ctype
+
+
 @router.post("/agent/form-drafts", dependencies=[Depends(require_permission("voice:use"))])
 async def form_draft(
     request: FormDraftRequest,
@@ -417,9 +573,32 @@ async def form_draft(
     """
     Nhập giao dịch bằng biểu mẫu (không gọi AI): cùng định dạng kết quả với /agent/messages,
     app đưa thẳng sang màn Xác nhận rồi /agent/pending-action/confirmation.
+    Bảo toàn voice_id & snapshot AI nếu người dùng chuyển sang biểu mẫu để sửa lệnh giọng nói vừa nói.
     """
     if request.intent not in FORM_INTENTS:
         raise HTTPException(status_code=422, detail=f"Nghiệp vụ '{request.intent}' chưa hỗ trợ nhập bằng biểu mẫu")
+
+    prev_pending = SessionStoreService.get_confirmation(current_user_id)
+    prev_voice_ctx = SessionStoreService.get_confirmation(f"voice_ctx:{current_user_id}")
+    inherited_vid = (
+        request.voice_id
+        or (prev_pending.get("voice_id") if isinstance(prev_pending, dict) else None)
+        or (prev_voice_ctx.get("voice_id") if isinstance(prev_voice_ctx, dict) else None)
+    )
+    orig_snapshot = None
+    if inherited_vid:
+        if isinstance(prev_pending, dict) and prev_pending.get("original_ai_snapshot"):
+            orig_snapshot = prev_pending["original_ai_snapshot"]
+        elif isinstance(prev_pending, dict) and prev_pending.get("voice_id") == inherited_vid:
+            orig_snapshot = {
+                "voice_id": inherited_vid,
+                "ai_intent": prev_pending.get("intent"),
+                "ai_payload": prev_pending.get("payload"),
+                "ai_entities": (prev_voice_ctx or {}).get("ai_entities") if isinstance(prev_voice_ctx, dict) else {},
+            }
+        elif isinstance(prev_voice_ctx, dict) and prev_voice_ctx.get("voice_id") == inherited_vid:
+            orig_snapshot = prev_voice_ctx
+
     text = describe(request)
     result = await transaction_agent.run_structured(
         user_id=current_user_id,
@@ -427,7 +606,17 @@ async def form_draft(
         entities=build_entities(request),
         text=text,
     )
-    SessionStoreService.update_confirmation(current_user_id, {"voice_id": None, "input_method": "MANUAL"})
+    if inherited_vid:
+        SessionStoreService.update_confirmation(
+            current_user_id,
+            {
+                "voice_id": inherited_vid,
+                "input_method": "VOICE",
+                "original_ai_snapshot": orig_snapshot,
+            },
+        )
+    else:
+        SessionStoreService.update_confirmation(current_user_id, {"voice_id": None, "input_method": "MANUAL"})
     return result
 
 
@@ -508,6 +697,23 @@ async def confirm_action(
             corrected=body.corrected_transaction,
             user_id=current_user_id
         )
+
+    orig_snap = pending.get("original_ai_snapshot") if isinstance(pending, dict) else None
+    if isinstance(orig_snap, dict):
+        snap_diff, snap_type = _compute_snapshot_diff(orig_snap, intent, payload)
+        if snap_diff.get("ai") or snap_diff.get("correction"):
+            if not (correction_diff and (correction_diff.get("ai") or correction_diff.get("correction"))):
+                correction_diff = snap_diff
+                correction_type = snap_type
+            else:
+                merged_ai = {**snap_diff["ai"], **correction_diff.get("ai", {})}
+                merged_corr = {**snap_diff["correction"], **correction_diff.get("correction", {})}
+                correction_diff = {"ai": merged_ai, "correction": merged_corr}
+                correction_type = "MULTI_FIELD_CORRECTION" if len(merged_ai) > 1 else snap_type
+            ai_result = orig_snap.get("ai_payload") or {
+                "intent": orig_snap.get("ai_intent"),
+                "entities": orig_snap.get("ai_entities") or {},
+            }
 
     body_voice_id = getattr(body, "voice_id", None) if body else None
     body_input_method = getattr(body, "input_method", None) if body else None
@@ -689,20 +895,7 @@ async def confirm_action(
         tx_id = result.get("transaction_id") or result.get("data", {}).get("transaction_id")
 
     def _sync_post_confirm():
-        if voice_id:
-            try:
-                from app.services.voice_record_service import link_voice_record_to_transaction
-                link_voice_record_to_transaction(
-                    db=db,
-                    voice_id=voice_id,
-                    transaction_id=tx_id,
-                    user_id=current_user_id,
-                    status="SUCCESS"
-                )
-            except Exception as e:
-                logger.warning(f"Lỗi liên kết voice record: {e}")
-
-        # Ghi nhận User Correction Feedback vào MySQL & Data Lake nếu có thay đổi
+        # 1. Ghi nhận User Correction Feedback TRƯỚC để DataLakeService.ingest_record đọc được ngay
         if correction_diff and (correction_diff.get("ai") or correction_diff.get("correction")):
             try:
                 from app.services.user_correction_service import UserCorrectionService
@@ -732,6 +925,21 @@ async def confirm_action(
             except Exception as dle:
                 logger.warning(f"Lỗi lưu Data Lake correction: {dle}")
 
+        # 2. Liên kết VoiceRecord với Transaction & ingest sang Data Lake (Tầng 3 + Tầng 4)
+        if voice_id:
+            try:
+                from app.services.voice_record_service import link_voice_record_to_transaction
+                link_voice_record_to_transaction(
+                    db=db,
+                    voice_id=voice_id,
+                    transaction_id=tx_id,
+                    user_id=current_user_id,
+                    status="SUCCESS",
+                    final_intent=intent,
+                )
+            except Exception as e:
+                logger.warning(f"Lỗi liên kết voice record: {e}")
+
         try:
             from app.services.websocket_manager import trigger_report_update
             trigger_report_update(
@@ -744,6 +952,7 @@ async def confirm_action(
     await asyncio.to_thread(_sync_post_confirm)
 
     SessionStoreService.delete_confirmation(session_key)
+    SessionStoreService.delete_confirmation(f"voice_ctx:{current_user_id}")
 
     return result
 
@@ -765,14 +974,18 @@ async def cancel_action(
             "message": "Phiên xác nhận không hợp lệ"
         }
     pending = SessionStoreService.pop_confirmation(current_user_id)
+    prev_ctx = SessionStoreService.pop_confirmation(f"voice_ctx:{current_user_id}")
+    cancel_vid = (pending.get("voice_id") if isinstance(pending, dict) else None) or (
+        prev_ctx.get("voice_id") if isinstance(prev_ctx, dict) else None
+    )
 
-    if pending and pending.get("voice_id"):
+    if cancel_vid:
         try:
             from app.services.voice_record_service import mark_voice_record_rejected
             await asyncio.to_thread(
                 mark_voice_record_rejected,
                 db=db,
-                voice_id=pending["voice_id"],
+                voice_id=cancel_vid,
                 user_id=current_user_id,
                 reason="Người dùng đã hủy bỏ / không đồng ý xác nhận giao dịch"
             )

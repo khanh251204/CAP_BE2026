@@ -1,4 +1,6 @@
 import logging
+import threading
+from datetime import datetime
 from typing import Optional, Dict, Any, List
 from firebase_admin import messaging
 from app.configs.firebase import db
@@ -97,6 +99,80 @@ class FCMService:
 
         logger.info(f"[FCM] Đã gửi {success_count}/{len(tokens)} push notifications tới user {str_user_id}")
         return success_count
+
+    @classmethod
+    def send_subscription_success_notification(
+        cls,
+        *,
+        user_id: int | str,
+        plan_code: str,
+        plan_name: str,
+        intent_count: int,
+        expires_at: Optional[datetime] = None,
+    ) -> bool:
+        """
+        Tạo thông báo in-app (Firestore) và đẩy Push Notification qua FCM khi người dùng
+        đăng ký / kích hoạt gói dịch vụ AI thành công.
+        """
+        try:
+            from app.services.notification_service import NotificationService
+
+            exp_text = (
+                f"Hiệu lực đến {expires_at.strftime('%d/%m/%Y')}."
+                if expires_at
+                else "Không giới hạn thời hạn."
+            )
+            title = "Đăng ký gói AI thành công"
+            description = (
+                f"Bạn đã kích hoạt {plan_name} ({intent_count} nghiệp vụ AI). {exp_text}"
+            )
+            NotificationService.create_notification(
+                {
+                    "userId": str(user_id),
+                    "title": title,
+                    "description": description,
+                    "notificationType": "AI_SUBSCRIPTION_SUCCESS",
+                    "icon": "sparkles",
+                    "iconColor": "#15803d",
+                    "borderColor": "#bbf7d0",
+                    "data": {
+                        "screen": "SubscriptionPlans",
+                        "planCode": str(plan_code or ""),
+                    },
+                }
+            )
+            return True
+        except Exception as exc:
+            logger.warning(
+                "[FCM] Không gửi được thông báo đăng ký gói AI cho user %s: %s",
+                user_id,
+                exc,
+            )
+            return False
+
+    @classmethod
+    def send_subscription_success_async(
+        cls,
+        *,
+        user_id: int | str,
+        plan_code: str,
+        plan_name: str,
+        intent_count: int,
+        expires_at: Optional[datetime] = None,
+    ) -> None:
+        """Chạy gửi FCM + lưu thông báo ở luồng nền để không làm chậm API đăng ký."""
+        t = threading.Thread(
+            target=cls.send_subscription_success_notification,
+            kwargs={
+                "user_id": user_id,
+                "plan_code": plan_code,
+                "plan_name": plan_name,
+                "intent_count": intent_count,
+                "expires_at": expires_at,
+            },
+            daemon=True,
+        )
+        t.start()
 
 
 def firestore_server_timestamp():

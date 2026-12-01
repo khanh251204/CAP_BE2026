@@ -27,14 +27,17 @@ class NotificationService:
                 from app.services.fcm_service import FCMService
                 title = data.get("title", "VoiceCashBook")
                 body = data.get("description", "")
+                extra_data = data.get("data") if isinstance(data.get("data"), dict) else {}
+                fcm_data = {
+                    **{k: str(v) for k, v in extra_data.items() if v is not None},
+                    "notificationId": str(notif.get("id", "")),
+                    "notificationType": str(data.get("notificationType", "SYSTEM")),
+                }
                 FCMService.send_push_to_user(
                     user_id=target_user,
                     title=title,
                     body=body,
-                    data={
-                        "notificationId": str(notif.get("id", "")),
-                        "notificationType": str(data.get("notificationType", "SYSTEM")),
-                    }
+                    data=fcm_data,
                 )
         except Exception:
             pass

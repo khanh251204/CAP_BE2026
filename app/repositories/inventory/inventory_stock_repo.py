@@ -1,10 +1,12 @@
 from decimal import Decimal
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 from datetime import datetime
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, func, or_
+from sqlalchemy.orm import Session, joinedload
 
 from app.models.user_model import User
 from app.models.inventory_model import InventoryTransaction
+from app.models.transaction_model import Transaction
 from app.models.transactionDetail_model import TransactionDetail
 
 
@@ -30,6 +32,87 @@ class InventoryStockRepository:
             query = query.with_for_update()
         latest = query.first()
         return Decimal(str(latest[0])) if latest else Decimal("0.0")
+
+    def get_latest_stocks_batch(
+        self,
+        pairs: List[Tuple[int, int]],
+    ) -> Dict[Tuple[int, int], Decimal]:
+        """
+        Lấy tồn kho mới nhất cho nhiều cặp (user_id, product_id) trong 1 câu SQL duy nhất
+        (tránh N+1 query khi serialize danh sách sản phẩm).
+        """
+        unique_pairs = list({(int(uid), int(pid)) for uid, pid in pairs if uid is not None and pid is not None})
+        if not unique_pairs:
+            return {}
+
+        subq = (
+            self.db.query(
+                InventoryTransaction.user_id,
+                InventoryTransaction.product_id,
+                func.max(InventoryTransaction.inventory_transaction_id).label("max_id"),
+            )
+            .filter(
+                or_(
+                    *[
+                        and_(
+                            InventoryTransaction.user_id == uid,
+                            InventoryTransaction.product_id == pid,
+                        )
+                        for uid, pid in unique_pairs
+                    ]
+                )
+            )
+            .group_by(InventoryTransaction.user_id, InventoryTransaction.product_id)
+            .subquery()
+        )
+        rows = (
+            self.db.query(
+                InventoryTransaction.user_id,
+                InventoryTransaction.product_id,
+                InventoryTransaction.quantity_after,
+            )
+            .join(subq, InventoryTransaction.inventory_transaction_id == subq.c.max_id)
+            .all()
+        )
+        result: Dict[Tuple[int, int], Decimal] = {pair: Decimal("0.0") for pair in unique_pairs}
+        for uid, pid, qty in rows:
+            result[(int(uid), int(pid))] = Decimal(str(qty)) if qty is not None else Decimal("0.0")
+        return result
+
+    def get_latest_stocks_for_user(
+        self,
+        user_id: int,
+        product_ids: List[int],
+    ) -> Dict[int, Decimal]:
+        """Lấy tồn kho mới nhất của nhiều sản phẩm thuộc 1 user trong 1 câu SQL duy nhất."""
+        unique_ids = list({int(pid) for pid in product_ids if pid is not None})
+        if not unique_ids:
+            return {}
+
+        subq = (
+            self.db.query(
+                InventoryTransaction.product_id,
+                func.max(InventoryTransaction.inventory_transaction_id).label("max_id"),
+            )
+            .filter(
+                InventoryTransaction.user_id == user_id,
+                InventoryTransaction.product_id.in_(unique_ids),
+            )
+            .group_by(InventoryTransaction.product_id)
+            .subquery()
+        )
+        rows = (
+            self.db.query(
+                InventoryTransaction.product_id,
+                InventoryTransaction.quantity_after,
+            )
+            .join(subq, InventoryTransaction.inventory_transaction_id == subq.c.max_id)
+            .all()
+        )
+        result: Dict[int, Decimal] = {pid: Decimal("0.0") for pid in unique_ids}
+        for pid, qty in rows:
+            result[int(pid)] = Decimal(str(qty)) if qty is not None else Decimal("0.0")
+        return result
 
     def get_inventory_history(
         self,
@@ -59,7 +142,11 @@ class InventoryStockRepository:
         total = query.count()
         offset = max(0, (page - 1) * limit)
         txs = (
-            query.order_by(
+            query.options(
+                joinedload(InventoryTransaction.transactions).joinedload(Transaction.customer),
+                joinedload(InventoryTransaction.transactions).joinedload(Transaction.supplier),
+            )
+            .order_by(
                 InventoryTransaction.created_at.desc(),
                 InventoryTransaction.inventory_transaction_id.desc()
             )

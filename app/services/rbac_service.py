@@ -76,6 +76,8 @@ class RBACService:
     @staticmethod
     def create_role(db: Session, req: RoleCreateRequest, actor_id: Optional[int] = None) -> RoleItem:
         norm_name = req.role_name.strip().upper()
+        if norm_name == "ADMIN":
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Không được tạo vai trò ADMIN")
         if RBACRepository.get_role_by_name(db, norm_name):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Vai trò '{norm_name}' đã tồn tại")
 
@@ -101,17 +103,21 @@ class RBACService:
         if not role:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy vai trò")
 
+        if role.role_name.upper() == "ADMIN":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Vai trò ADMIN là cố định, không được chỉnh sửa",
+            )
+
         actor = RBACService._actor(db, actor_id)
         if actor and not actor.is_admin:
-            if role.role_name.upper() == "ADMIN":
-                raise _forbidden("Chỉ ADMIN mới được chỉnh vai trò ADMIN")
             if actor.role_name == role.role_name.upper():
                 raise _forbidden("Bạn không thể tự chỉnh quyền của vai trò mình đang giữ")
 
-        if req.role_name and req.role_name.strip().upper() != role.role_name:
-            if role.is_system:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Không được đổi tên vai trò hệ thống mặc định")
+        if req.role_name and req.role_name.strip().upper() != role.role_name.upper():
             norm_name = req.role_name.strip().upper()
+            if norm_name == "ADMIN":
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Không được đổi tên vai trò thành ADMIN")
             exist = RBACRepository.get_role_by_name(db, norm_name)
             if exist and exist.role_id != role_id:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Vai trò '{norm_name}' đã tồn tại")
@@ -147,10 +153,10 @@ class RBACService:
         role = RBACRepository.get_role_by_id(db, role_id)
         if not role:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy vai trò")
+        if role.role_name.upper() == "ADMIN":
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Không thể xóa vai trò ADMIN")
         _check_can_grant(RBACService._actor(db, actor_id), [p.code for p in role.permissions])
-        if role.is_system:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Không thể xóa vai trò hệ thống mặc định")
-        
+
         user_count = RBACRepository.count_users_by_role_id(db, role_id)
         if user_count > 0:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Vai trò này đang có {user_count} người dùng, hãy chuyển người dùng sang vai trò khác trước khi xóa")

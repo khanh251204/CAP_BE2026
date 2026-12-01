@@ -68,6 +68,30 @@ class AdminVoiceAiService:
         if "user_correction" in llm_data and isinstance(llm_data["user_correction"], dict):
             return llm_data["user_correction"]
 
+        # 1b. Kiểm tra file feedback JSON trong Data Lake (nếu DB chưa có hoặc gọi độc lập)
+        vr: Optional[VoiceRecord] = None
+        if voice_id and db is not None:
+            try:
+                vr = db.query(VoiceRecord).filter(VoiceRecord.voice_id == voice_id).first()
+                if vr:
+                    from app.services.data_lake_service import DataLakeService
+                    meta = DataLakeService.get_storage_meta(voice_id, vr.created_at)
+                    fb_rel = meta.get("feedback_path")
+                    if fb_rel:
+                        import os
+                        fb_abs = os.path.join(DataLakeService.get_base_dir(), fb_rel)
+                        if os.path.exists(fb_abs):
+                            with open(fb_abs, "r", encoding="utf-8") as f:
+                                fb_json = json.load(f)
+                            corr_obj = fb_json.get("correction") or fb_json.get("diff")
+                            if isinstance(corr_obj, dict) and (corr_obj.get("ai") or corr_obj.get("correction")):
+                                return corr_obj
+            except Exception:
+                pass
+
+        if not transaction and vr and vr.transaction_id and db is not None:
+            transaction = db.query(Transaction).filter(Transaction.transaction_id == vr.transaction_id).first()
+
         if not transaction:
             return None
 

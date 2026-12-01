@@ -1,5 +1,6 @@
-from typing import Optional, Dict, Any
-from sqlalchemy import or_
+import threading
+import time
+from typing import Optional, Dict, Any, List, Tuple
 from sqlalchemy.orm import Session
 from app.models.intent_model import Intent
 
@@ -29,51 +30,63 @@ INTENT_ALIASES = {
     ],
 }
 
+# Cache bảng Intent (chỉ ~10 dòng cố định) theo bind/engine để tránh N+1 query mỗi lần ghi/thu nợ
+_INTENT_CACHE_TTL_SECONDS = 300.0
+_intent_cache_lock = threading.Lock()
+_intent_cache: Dict[int, Tuple[float, List[Tuple[int, str, str]]]] = {}
+
+
+def _load_intents_cached(db: Session) -> List[Tuple[int, str, str]]:
+    bind_key = id(db.get_bind())
+    now = time.monotonic()
+    with _intent_cache_lock:
+        cached = _intent_cache.get(bind_key)
+        if cached and cached[0] > now and cached[1]:
+            return cached[1]
+
+    rows = [
+        (int(i.intent_id), str(i.intent_name or ""), str(i.intent_type or ""))
+        for i in db.query(Intent.intent_id, Intent.intent_name, Intent.intent_type).all()
+    ]
+    if rows:
+        with _intent_cache_lock:
+            _intent_cache[bind_key] = (now + _INTENT_CACHE_TTL_SECONDS, rows)
+    return rows
+
 
 def _get_intent_id(db: Session, intent_name: str, fallback_type: str = "DEBT") -> Optional[int]:
     """
-    Tra cứu intent_id theo tên intent và các tên đồng nghĩa (alias).
+    Tra cứu intent_id theo tên intent và các tên đồng nghĩa (alias) từ cache bảng Intent.
     """
-    intent = (
-        db.query(Intent)
-        .filter(Intent.intent_name.ilike(intent_name))
-        .first()
-    )
-    if intent:
-        return intent.intent_id
+    intents = _load_intents_cached(db)
+    if not intents:
+        return None
 
-    for group_key, aliases in INTENT_ALIASES.items():
-        if intent_name.lower() in [a.lower() for a in aliases]:
-            for alias in aliases:
-                alt_intent = (
-                    db.query(Intent)
-                    .filter(Intent.intent_name.ilike(alias))
-                    .first()
-                )
-                if alt_intent:
-                    return alt_intent.intent_id
+    target = (intent_name or "").strip().lower()
+    by_name = {name.lower(): iid for iid, name, _ in intents}
 
-    is_payment = any(k in intent_name.lower() for k in ["tra_no", "thu_no", "pay", "collect"])
-    query = db.query(Intent).filter(Intent.intent_type == fallback_type)
+    if target in by_name:
+        return by_name[target]
+
+    for _group_key, aliases in INTENT_ALIASES.items():
+        lower_aliases = [a.lower() for a in aliases]
+        if target in lower_aliases:
+            for alias in lower_aliases:
+                if alias in by_name:
+                    return by_name[alias]
+
+    is_payment = any(k in target for k in ["tra_no", "thu_no", "pay", "collect"])
+    same_type = [(iid, name) for iid, name, itype in intents if itype == fallback_type]
     if is_payment:
-        pay_intent = query.filter(
-            or_(
-                Intent.intent_name.ilike("%tra_no%"),
-                Intent.intent_name.ilike("%thu_no%"),
-            )
-        ).first()
-        if pay_intent:
-            return pay_intent.intent_id
+        for iid, name in same_type:
+            lname = name.lower()
+            if "tra_no" in lname or "thu_no" in lname:
+                return iid
 
-    intent = query.first()
-    if intent:
-        return intent.intent_id
+    if same_type:
+        return same_type[0][0]
 
-    first_intent = db.query(Intent).first()
-    if first_intent:
-        return first_intent.intent_id
-
-    return None
+    return intents[0][0]
 
 
 class DebtHelperMixin:
