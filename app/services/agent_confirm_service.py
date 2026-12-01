@@ -83,68 +83,162 @@ class AgentConfirmService:
                         detail=f"Dữ liệu bán hàng thiếu thông tin: {', '.join(val_res.get('missing_fields', []))}"
                     )
 
-        elif intent in ("mua_hang", "nhap_hang"):
+        elif intent in ("mua_hang", "nhap_hang") and corr_dict.get("items"):
             from app.ai.intents.mua_hang.validator import validate as validate_mua_hang
-            prod_val = corr_dict["product_name"] if "product_name" in corr_dict else (corr_dict.get("product") if "product" in corr_dict else payload.get("product_name"))
-            qty_val = corr_dict["quantity"] if "quantity" in corr_dict else payload.get("quantity")
-            unit_val = corr_dict["unit"] if "unit" in corr_dict else payload.get("unit")
-            # Validator mua_hang bắt buộc `price` → lấy giá user sửa, nếu không thì giá trong draft
-            if corr_dict.get("unit_price") is not None:
-                price_in = corr_dict["unit_price"]
-            elif corr_dict.get("price") is not None:
-                price_in = corr_dict["price"]
-            elif payload.get("unit_price") is not None:
-                price_in = payload["unit_price"]
-            else:
-                price_in = payload.get("price")
-            val_entities = {
-                "product": prod_val,
-                "quantity": qty_val,
-                "unit": unit_val,
-                "price": price_in,
-            }
-            if qty_val is not None:
-                try:
-                    if float(qty_val) <= 0:
-                        raise HTTPException(
-                            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                            detail="Số lượng sản phẩm phải lớn hơn 0"
-                        )
-                except (ValueError, TypeError):
+            for idx, it in enumerate(corr_dict["items"]):
+                it_dict = it if isinstance(it, dict) else it.model_dump(exclude_unset=True)
+                it_qty = it_dict.get("quantity")
+                if it_qty is None or float(it_qty) <= 0:
                     raise HTTPException(
                         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                        detail="Số lượng sản phẩm không hợp lệ"
+                        detail=f"Sản phẩm thứ {idx + 1} có số lượng không hợp lệ (phải > 0)"
                     )
-            val_res = validate_mua_hang(val_entities)
-            if not val_res.get("success"):
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail=f"Dữ liệu nhập hàng thiếu thông tin: {', '.join(val_res.get('missing_fields', []))}"
-                )
+                it_price = it_dict.get("unit_price") if it_dict.get("unit_price") is not None else it_dict.get("price")
+                it_ent = {
+                    "product": it_dict.get("product_name") or it_dict.get("product"),
+                    "quantity": it_qty,
+                    "unit": it_dict.get("unit"),
+                    "price": it_price,
+                }
+                val_res = validate_mua_hang(it_ent)
+                if not val_res.get("success"):
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail=f"Sản phẩm thứ {idx + 1} thiếu thông tin bắt buộc: {', '.join(val_res.get('missing_fields', []))}"
+                    )
+
+        elif intent in ("mua_hang", "nhap_hang") and corr_dict.get("items"):
+            from app.ai.intents.mua_hang.validator import validate as validate_mua_hang
+            for idx, it in enumerate(corr_dict["items"]):
+                it_dict = it if isinstance(it, dict) else it.model_dump(exclude_unset=True)
+                it_qty = it_dict.get("quantity")
+                if it_qty is None or float(it_qty) <= 0:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail=f"Sản phẩm thứ {idx + 1} có số lượng không hợp lệ (phải > 0)"
+                    )
+                it_price = it_dict.get("unit_price") if it_dict.get("unit_price") is not None else it_dict.get("price")
+                it_ent = {
+                    "product": it_dict.get("product_name") or it_dict.get("product"),
+                    "quantity": it_qty,
+                    "unit": it_dict.get("unit"),
+                    "price": it_price,
+                }
+                val_res = validate_mua_hang(it_ent)
+                if not val_res.get("success"):
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail=f"Sản phẩm thứ {idx + 1} thiếu thông tin bắt buộc: {', '.join(val_res.get('missing_fields', []))}"
+                    )
+
+        elif intent in ("mua_hang", "nhap_hang"):
+            from app.ai.intents.mua_hang.validator import validate as validate_mua_hang
+            if corr_dict.get("items"):
+                for idx, it in enumerate(corr_dict["items"]):
+                    it_dict = it if isinstance(it, dict) else it.model_dump(exclude_unset=True)
+                    it_qty = it_dict.get("quantity")
+                    if it_qty is None or float(it_qty) <= 0:
+                        raise HTTPException(
+                            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail=f"Sản phẩm thứ {idx + 1} có số lượng không hợp lệ (phải > 0)"
+                        )
+                    it_price = it_dict.get("unit_price") if it_dict.get("unit_price") is not None else it_dict.get("price")
+                    it_ent = {
+                        "product": it_dict.get("product_name") or it_dict.get("product"),
+                        "quantity": it_qty,
+                        "unit": it_dict.get("unit"),
+                        "price": it_price,
+                    }
+                    val_res = validate_mua_hang(it_ent)
+                    if not val_res.get("success"):
+                        raise HTTPException(
+                            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail=f"Sản phẩm thứ {idx + 1} thiếu thông tin bắt buộc: {', '.join(val_res.get('missing_fields', []))}"
+                        )
+            else:
+                prod_val = corr_dict["product_name"] if "product_name" in corr_dict else (corr_dict.get("product") if "product" in corr_dict else payload.get("product_name"))
+                qty_val = corr_dict["quantity"] if "quantity" in corr_dict else payload.get("quantity")
+                unit_val = corr_dict["unit"] if "unit" in corr_dict else payload.get("unit")
+                # Validator mua_hang bắt buộc `price` → lấy giá user sửa, nếu không thì giá trong draft
+                if corr_dict.get("unit_price") is not None:
+                    price_in = corr_dict["unit_price"]
+                elif corr_dict.get("price") is not None:
+                    price_in = corr_dict["price"]
+                elif payload.get("unit_price") is not None:
+                    price_in = payload["unit_price"]
+                else:
+                    price_in = payload.get("price")
+                val_entities = {
+                    "product": prod_val,
+                    "quantity": qty_val,
+                    "unit": unit_val,
+                    "price": price_in,
+                }
+                if qty_val is not None:
+                    try:
+                        if float(qty_val) <= 0:
+                            raise HTTPException(
+                                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                detail="Số lượng sản phẩm phải lớn hơn 0"
+                            )
+                    except (ValueError, TypeError):
+                        raise HTTPException(
+                            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail="Số lượng sản phẩm không hợp lệ"
+                        )
+                val_res = validate_mua_hang(val_entities)
+                if not val_res.get("success"):
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail=f"Dữ liệu nhập hàng thiếu thông tin: {', '.join(val_res.get('missing_fields', []))}"
+                    )
 
 
         # 2. Cập nhật và tính toán lại subtotal, total_amount ở Backend
         if corr_dict.get("items"):
             calc_total = 0.0
             recalculated_items = []
-            for it in corr_dict["items"]:
+            orig_items = pending_payload.get("items") or []
+            for idx, it in enumerate(corr_dict["items"]):
                 it_dict = it if isinstance(it, dict) else it.model_dump(exclude_unset=True)
                 qty = float(it_dict.get("quantity") or 0)
                 price = float(it_dict.get("unit_price") if it_dict.get("unit_price") is not None else (it_dict.get("price") or 0))
                 # Backend tính lại subtotal - BỎ QUA subtotal client gửi
                 subtotal = qty * price
                 calc_total += subtotal
+                p_name = it_dict.get("product_name") or it_dict.get("product")
+                u_val = it_dict.get("unit") or ""
+                # Bảo toàn thông tin tạo sản phẩm mới (new_product) nếu dòng này ở bản nháp là hàng mới
+                orig_it = orig_items[idx] if idx < len(orig_items) and isinstance(orig_items[idx], dict) else None
+                if not orig_it and p_name:
+                    orig_it = next(
+                        (
+                            x for x in orig_items
+                            if isinstance(x, dict)
+                            and str(x.get("product_name") or "").strip().lower() == str(p_name).strip().lower()
+                        ),
+                        None,
+                    )
+                new_prod_spec = None
+                if orig_it and isinstance(orig_it.get("new_product"), dict) and not it_dict.get("product_id"):
+                    new_prod_spec = {
+                        **orig_it["new_product"],
+                        **({"product_name": p_name} if p_name else {}),
+                        **({"default_unit": u_val} if u_val else {}),
+                        **({"unit_price": price} if price > 0 else {}),
+                    }
                 recalculated_items.append({
                     "product_id": it_dict.get("product_id"),
-                    "product_name": it_dict.get("product_name") or it_dict.get("product"),
+                    "product_name": p_name,
                     "quantity": qty,
-                    "unit": it_dict.get("unit") or "",
+                    "unit": u_val,
                     "unit_price": price,
-                    "subtotal": subtotal
+                    "subtotal": subtotal,
+                    **({"new_product": new_prod_spec} if new_prod_spec else {}),
                 })
             payload["items"] = recalculated_items
             payload["total_amount"] = calc_total
-        else:
+        elif not payload.get("items"):
             # Giao dịch đơn sản phẩm
             qty = float(corr_dict.get("quantity") if corr_dict.get("quantity") is not None else payload.get("quantity", 0))
             price_val = corr_dict.get("unit_price") if corr_dict.get("unit_price") is not None else corr_dict.get("price")
@@ -264,19 +358,72 @@ class AgentConfirmService:
             ("payment_status", "payment_status", "payment"),
             ("amount_paid", "amount_paid", "amount_paid"),
             ("amount", "amount", "amount"),
+            ("category_name", "category_name", "category"),
         ]
+
+        corr_aliases = {
+            "product_name": ("product_name", "product"),
+            "unit_price": ("unit_price", "price"),
+            "customer_name": ("customer_name", "customer"),
+            "supplier_name": ("supplier_name", "supplier"),
+            "payment_status": ("payment_status", "payment"),
+            "category_name": ("category_name", "category"),
+        }
+
+        def _is_empty(val: Any) -> bool:
+            return val is None or (isinstance(val, str) and not val.strip())
 
         for p_key, c_key, label in fields_to_check:
             orig_val = pending_payload.get(p_key)
             new_val = payload.get(c_key)
-            if orig_val is not None and new_val is not None:
-                if isinstance(orig_val, (int, float)) and isinstance(new_val, (int, float)):
+
+            # Bỏ qua trường hợp nhánh đơn sản phẩm tự gán 0.0 mặc định khi cả gốc lẫn bản sửa đều không truyền
+            if orig_val is None and new_val in (0, 0.0) and c_key in ("quantity", "unit_price"):
+                touched = any(k in corr_dict and corr_dict[k] is not None for k in corr_aliases.get(c_key, (c_key,)))
+                if not touched:
+                    continue
+
+            if _is_empty(orig_val) and _is_empty(new_val):
+                continue
+            if _is_empty(orig_val) != _is_empty(new_val):
+                diff_ai[label] = orig_val
+                diff_corr[label] = new_val
+                continue
+
+            try:
+                if isinstance(orig_val, (int, float, Decimal)) or isinstance(new_val, (int, float, Decimal)):
                     if abs(float(orig_val) - float(new_val)) > 1e-4:
                         diff_ai[label] = orig_val
                         diff_corr[label] = new_val
-                elif str(orig_val).strip().lower() != str(new_val).strip().lower():
-                    diff_ai[label] = orig_val
-                    diff_corr[label] = new_val
+                    continue
+            except (TypeError, ValueError):
+                pass
+
+            if str(orig_val).strip().lower() != str(new_val).strip().lower():
+                diff_ai[label] = orig_val
+                diff_corr[label] = new_val
+
+        if corr_dict.get("intent") and str(corr_dict["intent"]).strip().lower() != str(intent).strip().lower():
+            diff_ai["intent"] = intent
+            diff_corr["intent"] = corr_dict["intent"]
+
+        # Diff cho danh sách nhiều sản phẩm (items)
+        orig_items_list = pending_payload.get("items")
+        new_items_list = payload.get("items")
+        if isinstance(orig_items_list, list) and isinstance(new_items_list, list):
+            def _norm_items(lst):
+                return [
+                    (
+                        str(x.get("product_name") or "").strip().lower(),
+                        round(float(x.get("quantity") or 0), 4),
+                        str(x.get("unit") or "").strip().lower(),
+                        round(float(x.get("unit_price") or 0), 2),
+                    )
+                    for x in lst if isinstance(x, dict)
+                ]
+            if _norm_items(orig_items_list) != _norm_items(new_items_list):
+                diff_ai["items"] = orig_items_list
+                diff_corr["items"] = new_items_list
 
         diff = {
             "ai": diff_ai,

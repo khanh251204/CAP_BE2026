@@ -23,6 +23,7 @@ from app.models.product_model import Product
 from app.models.customer_model import Customer
 from app.models.supplier_model import Supplier
 from app.services.transaction_service import resolve_intent_type, INTENT_TYPE_MAPPING
+from app.utils.region_helper import build_region_sql_condition, resolve_region_group
 
 
 class AdminTransactionService:
@@ -41,6 +42,7 @@ class AdminTransactionService:
         intent_type: Optional[str] = None,
         payment_status: Optional[str] = None,
         input_method: Optional[str] = None,
+        region: Optional[str] = None,
         date_from: Optional[str] = None,
         date_to: Optional[str] = None,
         group: Optional[str] = None,
@@ -65,7 +67,7 @@ class AdminTransactionService:
 
         filters = dict(
             search=search, user_id=user_id, intent_name=intent_name, intent_type=intent_type,
-            payment_status=payment_status, input_method=input_method,
+            payment_status=payment_status, input_method=input_method, region=region,
             date_from=date_from, date_to=date_to, group=group,
         )
         stmt = _apply_filters(stmt, **filters)
@@ -111,6 +113,7 @@ class AdminTransactionService:
         intent_type: Optional[str] = None,
         payment_status: Optional[str] = None,
         input_method: Optional[str] = None,
+        region: Optional[str] = None,
         date_from: Optional[str] = None,
         date_to: Optional[str] = None,
     ) -> Dict:
@@ -122,7 +125,7 @@ class AdminTransactionService:
         """
         filters = dict(
             search=search, user_id=user_id, intent_name=intent_name, intent_type=intent_type,
-            payment_status=payment_status, input_method=input_method,
+            payment_status=payment_status, input_method=input_method, region=region,
             date_from=date_from, date_to=date_to,
         )
 
@@ -213,8 +216,11 @@ def _ilike(column, term: str):
 # Nhóm intent khớp với cách mobile tách số (app/services/reports/live_summary_report.py)
 PURCHASE_INTENTS = ["mua_hang", "nhap_hang"]
 SALES_INTENTS = ["ban_hang"]
+EXPENSE_INTENTS = ["chi_tien", "chi_phi"]
 DEBT_COLLECTION_INTENTS = ["thu_no_khach_hang", "thu_no_phai_thu", "thu_no_khach"]
-SUPPLIER_PAYMENT_INTENTS = ["tra_no_cung_cap", "tra_no_nha_cung_cap", "thu_no_nha_cung_cap"]
+SUPPLIER_PAYMENT_INTENTS = [
+    "tra_no_cung_cap", "tra_no_nha_cung_cap", "tra_no_phai_tra", "tra_no_ncc", "thu_no_nha_cung_cap",
+]
 RECEIVABLE_INTENTS = ["ghi_no_khach_hang", "ghi_no_phai_thu", "khach_ghi_no", *DEBT_COLLECTION_INTENTS]
 PAYABLE_INTENTS = [
     "ghi_no_nha_cung_cap", "ghi_no_cung_cap", "ghi_no_phai_tra", "ncc_ghi_no",
@@ -243,7 +249,7 @@ def _group_condition(group: str):
         # Chi phí vận hành — cùng điều kiện operating_expense của mobile
         excluded = PURCHASE_INTENTS + SUPPLIER_PAYMENT_INTENTS
         return and_(
-            or_(Intent.intent_name == "chi_tien", Category.category_type == "EXPENSE"),
+            or_(Intent.intent_name.in_(EXPENSE_INTENTS), Category.category_type == "EXPENSE"),
             or_(Intent.intent_name.is_(None), Intent.intent_name.notin_(excluded)),
         )
     if group == "receivable":
@@ -264,6 +270,7 @@ def _apply_filters(
     intent_type: Optional[str] = None,
     payment_status: Optional[str] = None,
     input_method: Optional[str] = None,
+    region: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
     group: Optional[str] = None,
@@ -276,6 +283,13 @@ def _apply_filters(
         stmt.outerjoin(Intent, Transaction.intent_id == Intent.intent_id)
         .outerjoin(Category, Transaction.category_id == Category.category_id)
     )
+
+    user_joined = False
+    region_cond = build_region_sql_condition(User.region, region)
+    if region_cond is not None:
+        stmt = stmt.join(User, Transaction.user_id == User.user_id, isouter=True)
+        user_joined = True
+        stmt = stmt.filter(region_cond)
 
     if user_id is not None:
         stmt = stmt.filter(Transaction.user_id == user_id)
@@ -294,7 +308,7 @@ def _apply_filters(
     if date_to:
         stmt = stmt.filter(Transaction.transaction_date <= date_to)
 
-    # Search: transaction_id, input_text, note, user, store, customer, supplier, category, product (hỗ trợ không dấu)
+    # Search: transaction_id, input_text, note, user, region, store, customer, supplier, category, product (hỗ trợ không dấu)
     if search and search.strip():
         from app.models.store_model import Store
 
@@ -308,11 +322,13 @@ def _apply_filters(
         ]
         if id_term and id_term != term:
             conditions.append(cast(Transaction.transaction_id, String).ilike(f"%{id_term}%"))
-        stmt = stmt.join(User, Transaction.user_id == User.user_id, isouter=True)
+        if not user_joined:
+            stmt = stmt.join(User, Transaction.user_id == User.user_id, isouter=True)
         conditions.extend([
             _ilike(User.full_name, term),
             User.email.ilike(f"%{term}%"),
             User.phone_number.ilike(f"%{term}%"),
+            _ilike(User.region, term),
             User.store_rel.has(_ilike(Store.store_name, term)),
             Transaction.customer.has(_ilike(Customer.customer_name, term)),
             Transaction.supplier.has(_ilike(Supplier.supplier_name, term)),
@@ -334,6 +350,7 @@ def _safe_user(user) -> Optional[Dict]:
         "user_id": user.user_id, "full_name": user.full_name,
         "email": user.email, "phone_number": user.phone_number,
         "business_type": user.business_type, "store_name": user.store_name,
+        "region": user.region, "region_group": resolve_region_group(user.region),
         "role": user.role,
     }
 

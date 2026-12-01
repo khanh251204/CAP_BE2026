@@ -12,6 +12,7 @@ from functools import lru_cache
 from typing import Dict, FrozenSet, Iterable, List, Optional, Tuple
 
 from app.ai.prompts.common import COMMON_RULES
+from app.ai.prompts.main import MULTI_TURN_RULES
 
 # Thứ tự chuẩn 7 intent cốt lõi trong bảng prompt (v1.1)
 INTENT_ORDER: Tuple[str, ...] = (
@@ -316,6 +317,7 @@ def _cached_pruned_prompt(
         f"{COMMON_RULES}"
         f"{intent_section}"
         f"{entity_section}"
+        f"{MULTI_TURN_RULES}"
         f"{output_section}"
     ).strip()
     if current_date:

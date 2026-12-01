@@ -7,6 +7,7 @@ from sqlalchemy import (
     Enum,
     String,
     Boolean,
+    Index,
     true
 )
 from sqlalchemy.orm import relationship, synonym
@@ -17,6 +18,10 @@ from app.configs.database import Base
 
 class Debt(Base):
     __tablename__ = "Debt"
+    __table_args__ = (
+        Index("ix_debt_user_active_dir_status", "user_id", "is_active", "direction", "status"),
+        Index("ix_debt_user_active_created", "user_id", "is_active", "created_at"),
+    )
 
     debt_id = Column(
         Integer,

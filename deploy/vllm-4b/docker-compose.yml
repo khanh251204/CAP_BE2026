@@ -1,0 +1,88 @@
+# ==============================================================================
+# Docker Compose deploy model 4B trên GPU Server (VoiceCashBook V1.2)
+# Hỗ trợ:
+#   - Service "vllm-4b":      Model 4B gốc hoặc đã merge sẵn
+#   - Service "vllm-4b-lora": Tự động tải Base 4B + gắn LoRA fine-tune (--profile lora)
+# Bảo vệ 3 lớp: Bind 127.0.0.1 (SSH Tunnel) + API Key + Khóa CORS chặt
+# ==============================================================================
+
+x-vllm-common: &vllm-common
+  image: vllm/vllm-openai:latest
+  restart: unless-stopped
+  ipc: host
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            count: 1
+            capabilities: [gpu]
+  ports:
+    - "${VLLM_BIND_ADDR:-127.0.0.1:8000}:8000"
+  environment:
+    - HF_TOKEN=${HF_TOKEN:-}
+
+services:
+  vllm-4b:
+    <<: *vllm-common
+    container_name: voicecashbook-vllm-4b
+    volumes:
+      - hf-cache:/root/.cache/huggingface
+    command:
+      - --model
+      - ${VLLM_MODEL:-Qwen/Qwen3-4B}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --api-key
+      - ${VLLM_API_KEY:?Vui long dat VLLM_API_KEY trong file .env}
+      - --max-model-len
+      - ${VLLM_MAX_MODEL_LEN:-2048}
+      - --max-num-seqs
+      - ${VLLM_MAX_NUM_SEQS:-8}
+      - --gpu-memory-utilization
+      - ${VLLM_GPU_MEM_UTIL:-0.90}
+      - --allowed-origins
+      - '["http://localhost:3000","http://localhost:5173","http://127.0.0.1:3000","http://127.0.0.1:5173","http://127.0.0.1:8000"]'
+      - --allowed-methods
+      - '["GET","POST","OPTIONS"]'
+      - --allowed-headers
+      - '["Authorization","Content-Type"]'
+
+  vllm-4b-lora:
+    <<: *vllm-common
+    profiles: ["lora"]
+    container_name: voicecashbook-vllm-4b-lora
+    volumes:
+      - hf-cache:/root/.cache/huggingface
+      - ./lora_adapter:/lora_adapter:ro
+    command:
+      - --model
+      - ${VLLM_MODEL:-Qwen/Qwen3-4B}
+      - --enable-lora
+      - --max-lora-rank
+      - ${VLLM_MAX_LORA_RANK:-64}
+      - --lora-modules
+      - ${VLLM_LORA_NAME:-voicecash-4b}=${VLLM_LORA_SOURCE:?Vui long dat VLLM_LORA_SOURCE trong file .env}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --api-key
+      - ${VLLM_API_KEY:?Vui long dat VLLM_API_KEY trong file .env}
+      - --max-model-len
+      - ${VLLM_MAX_MODEL_LEN:-2048}
+      - --max-num-seqs
+      - ${VLLM_MAX_NUM_SEQS:-8}
+      - --gpu-memory-utilization
+      - ${VLLM_GPU_MEM_UTIL:-0.90}
+      - --allowed-origins
+      - '["http://localhost:3000","http://localhost:5173","http://127.0.0.1:3000","http://127.0.0.1:5173","http://127.0.0.1:8000"]'
+      - --allowed-methods
+      - '["GET","POST","OPTIONS"]'
+      - --allowed-headers
+      - '["Authorization","Content-Type"]'
+
+volumes:
+  hf-cache:

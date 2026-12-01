@@ -57,6 +57,8 @@ class MuaHangHandler:
         business_type: str | None = None
     ) -> dict:
         intent = intent or "mua_hang"
+        if isinstance(entities.get("items"), list) and len(entities["items"]) > 0:
+            return await self._handle_multi_items(user_id, entities, text, intent, business_type)
 
         # 1. Validate
         val_result = validate(entities)
@@ -86,9 +88,12 @@ class MuaHangHandler:
         product_name = entities.get("product")
 
         # 2. Tra cứu sản phẩm
+        stock_payload: dict[str, Any] = {"product_name": product_name}
+        if entities.get("product_id"):
+            stock_payload["product_id"] = entities["product_id"]
         stock_result = normalize_mcp_result(await call_mcp_tool(
             "check_stock",
-            {"payload": {"product_name": product_name}, "user_id": user_id}
+            {"payload": stock_payload, "user_id": user_id}
         ))
 
         new_product_spec = None
@@ -278,4 +283,208 @@ class MuaHangHandler:
                 f"{' với giá ' + price_text if price_text else ''}"
                 f"{debt_info}{new_note}{'.' if is_new_supplier else ' không?'}"
             )
+        }
+
+    async def _handle_multi_items(
+        self,
+        user_id: int,
+        entities: dict[str, Any],
+        text: str,
+        intent: str,
+        business_type: str | None = None,
+    ) -> dict:
+        """Xử lý nhập hàng nhiều sản phẩm cùng lúc (từ biểu mẫu gõ nhanh hoặc AI multi-item)."""
+        from decimal import Decimal
+
+        raw_items = entities.get("items") or []
+        resolved_items: list[dict[str, Any]] = []
+        new_products: list[dict[str, Any]] = []
+
+        for idx, raw_it in enumerate(raw_items):
+            it = dict(raw_it)
+            if not it.get("product") and it.get("product_name"):
+                it["product"] = it["product_name"]
+
+            val_result = validate(it)
+            if not val_result["success"]:
+                return {
+                    "success": False,
+                    "status": "need_information",
+                    "intent": intent,
+                    "missing_fields": val_result["missing_fields"],
+                    "message": f"Sản phẩm thứ {idx + 1}: {val_result['message']}",
+                }
+
+            try:
+                qty_check = float(it.get("quantity"))
+            except (TypeError, ValueError):
+                qty_check = 0.0
+            if qty_check <= 0:
+                return {
+                    "success": False,
+                    "status": "need_information",
+                    "intent": intent,
+                    "missing_fields": ["quantity"],
+                    "message": f"Số lượng nhập của '{it.get('product')}' phải lớn hơn 0.",
+                }
+
+            product_name = it.get("product")
+            stock_payload: dict[str, Any] = {"product_name": product_name}
+            if it.get("product_id"):
+                stock_payload["product_id"] = it["product_id"]
+            stock_result = normalize_mcp_result(await call_mcp_tool(
+                "check_stock",
+                {"payload": stock_payload, "user_id": user_id},
+            ))
+
+            new_product_spec = None
+            if stock_result.get("success"):
+                product = stock_result
+            elif stock_result.get("status") == "product_not_found":
+                prepared = prepare_new_product(
+                    FLOW_PURCHASE, intent, user_id, product_name, it,
+                    business_type or stock_result.get("business_type"),
+                )
+                if "response" in prepared:
+                    return prepared["response"]
+                new_product_spec = prepared["spec"]
+                new_products.append(new_product_spec)
+                product = {
+                    "product_id": None,
+                    "product_name": new_product_spec["product_name"],
+                    "default_unit": new_product_spec["default_unit"],
+                    "unit_price": None,
+                }
+            else:
+                stock_result.setdefault("intent", intent)
+                return stock_result
+
+            product_unit = product.get("default_unit")
+            if not new_product_spec and not it.get("unit"):
+                return {
+                    "success": False,
+                    "status": "need_information",
+                    "intent": intent,
+                    "missing_fields": ["unit"],
+                    "product_name": product["product_name"],
+                    "message": f"Bạn chưa chọn đơn vị tính khi nhập '{product['product_name']}'.",
+                }
+
+            converted = it if new_product_spec else to_product_unit(it, product_unit, product.get("units"))
+            if converted is None:
+                return {
+                    "success": False,
+                    "status": "invalid_unit",
+                    "error_code": ERROR_INVALID_UNIT,
+                    "intent": intent,
+                    "product_name": product["product_name"],
+                    "unit_requested": it.get("unit"),
+                    "default_unit": product_unit,
+                    "message": invalid_unit_message(product["product_name"], it.get("unit"), product_unit, product.get("units")),
+                }
+            it = converted
+            if not new_product_spec and product_unit:
+                it["unit"] = product_unit
+
+            unit_price = it.get("unit_price") if it.get("unit_price") is not None else it.get("price")
+            try:
+                price_ok = unit_price is not None and float(unit_price) > 0
+            except (ValueError, TypeError):
+                price_ok = False
+            if not price_ok:
+                return {
+                    "success": False,
+                    "status": "invalid_price",
+                    "intent": intent,
+                    "missing_fields": ["price"],
+                    "message": f"Giá nhập của '{product['product_name']}' phải lớn hơn 0đ.",
+                }
+
+            qty = float(it.get("quantity", 1))
+            subtotal = order_total(it.get("total_price"), unit_price, qty)
+            if subtotal is None:
+                subtotal = float(Decimal(str(qty)) * Decimal(str(unit_price)))
+
+            resolved_items.append({
+                "product_id": product.get("product_id"),
+                "product_name": product["product_name"],
+                "quantity": qty,
+                "unit": it.get("unit") or product_unit or "",
+                "unit_price": float(unit_price),
+                "subtotal": float(subtotal),
+                **({"new_product": new_product_spec} if new_product_spec else {}),
+            })
+
+        supplier_name = entities.get("supplier") or entities.get("supplier_name") or entities.get("vendor")
+        supplier_id = entities.get("supplier_id")
+        is_new_supplier = False
+        if supplier_id or supplier_name:
+            found_id, found_name = await asyncio.to_thread(_lookup_supplier, user_id, supplier_name, supplier_id)
+            if not found_id and supplier_name:
+                supplier_id = None
+                is_new_supplier = True
+            else:
+                supplier_id, supplier_name = found_id or supplier_id, found_name or supplier_name
+
+        total_amount = float(sum(Decimal(str(it["subtotal"])) for it in resolved_items))
+        is_unpaid = is_unpaid_payment(entities.get("payment"))
+        amount_paid = resolve_order_paid(entities, total_amount)
+        if amount_paid is None and is_unpaid:
+            amount_paid = 0.0
+        if amount_paid is None and is_partial_payment(entities.get("payment")):
+            return {
+                "success": False,
+                "status": "need_information",
+                "intent": intent,
+                "missing_fields": ["amount_paid"],
+                "message": "Mới trả nhà cung cấp một phần: đã trả bao nhiêu tiền?",
+            }
+
+        unpaid_val = (total_amount - amount_paid) if amount_paid is not None else (total_amount if is_unpaid else None)
+        has_debt = (unpaid_val > 0) if (amount_paid is not None and unpaid_val is not None) else (is_unpaid or (unpaid_val is not None and unpaid_val > 0))
+        if has_debt and not supplier_id and not is_new_supplier:
+            return {
+                "success": False,
+                "status": "need_information",
+                "intent": intent,
+                "missing_fields": ["supplier"],
+                "message": "Đơn nhập hàng chưa thanh toán đủ / ghi nợ cần có thông tin Nhà cung cấp để ghi nợ.",
+            }
+
+        payload: dict[str, Any] = {
+            "items": resolved_items,
+            "total_amount": total_amount,
+            "payment_status": entities.get("payment"),
+            "date": entities.get("date"),
+            "input_text": text,
+        }
+        if supplier_id:
+            payload["supplier_id"] = supplier_id
+        if supplier_name:
+            payload["supplier_name"] = supplier_name
+        if is_new_supplier:
+            payload[NEW_SUPPLIER_KEY] = True
+        if amount_paid is not None:
+            payload["amount_paid"] = amount_paid
+        if len(new_products) == 1:
+            payload[NEW_PRODUCT_KEY] = new_products[0]
+
+        items_summary = ", ".join(
+            f"{it['quantity']:g} {it['unit']} {it['product_name']}".strip()
+            for it in resolved_items
+        )
+        return {
+            "success": True,
+            "status": "waiting_confirmation",
+            "intent": intent,
+            "action": "import_inventory",
+            "new_product": new_products[0] if len(new_products) == 1 else None,
+            "payload": payload,
+            "new_supplier": is_new_supplier,
+            "message": (
+                f"{new_supplier_question(supplier_name) if is_new_supplier else ''}"
+                f"{'Nếu đồng ý, hệ thống sẽ tạo nhà cung cấp và ' if is_new_supplier else 'Bạn có chắc muốn '}"
+                f"{'nhập nợ ' if has_debt else 'nhập '}"
+                f"{items_summary} (tổng {total_amount:,.0f}đ)?"
+            ),
         }

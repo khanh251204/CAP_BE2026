@@ -34,13 +34,21 @@ class FFmpegNoiseSuppressor(NoiseSuppressor):
 
     def __init__(
         self,
-        noise_floor_db: float = -25.0,
+        noise_floor_db: float = -28.0,
+        track_noise: bool = False,
         ffmpeg_cmd: Optional[str] = None
     ):
         self.noise_floor_db = noise_floor_db
+        self.track_noise = track_noise
         self.ffmpeg_cmd = ffmpeg_cmd or os.getenv("FFMPEG_PATH") or shutil.which("ffmpeg") or "ffmpeg"
 
-    def process(self, input_path: str, output_path: Optional[str] = None) -> str:
+    def process(
+        self,
+        input_path: str,
+        output_path: Optional[str] = None,
+        noise_floor_db: Optional[float] = None,
+        track_noise: Optional[bool] = None,
+    ) -> str:
         if not os.path.exists(input_path):
             raise FileNotFoundError(f"Input file not found: {input_path}")
 
@@ -49,8 +57,10 @@ class FFmpegNoiseSuppressor(NoiseSuppressor):
             tmp.close()
             output_path = tmp.name
 
+        nf = self.noise_floor_db if noise_floor_db is None else noise_floor_db
+        tn = 1 if (self.track_noise if track_noise is None else track_noise) else 0
         # Bộ lọc khử nhiễu FFT (afftdn) + lọc thông cao loại bỏ tạp âm dưới 80Hz
-        filter_str = f"highpass=f=80,afftdn=nf={self.noise_floor_db}:tn=1"
+        filter_str = f"highpass=f=80,afftdn=nf={nf}:tn={tn}"
 
         cmd = [
             self.ffmpeg_cmd,

@@ -168,6 +168,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition", "X-Exported-Count", "X-Audio-Count", "X-Export-History-Id"],
 )
 
 app.add_middleware(SystemLogMiddleware)

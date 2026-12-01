@@ -1,12 +1,23 @@
 import os
 import json
+import inspect
+import logging
+from functools import lru_cache
 
 from dotenv import load_dotenv
 from app.ai.llm.groq_client_pool import get_groq_pool
-
-from app.services.audio.hallucination import is_speech_hallucination
+from app.configs.settings import settings
 
 load_dotenv()
+logger = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=32)
+def _accepts_system_prompt(predict_fn) -> bool:
+    try:
+        return "system_prompt" in inspect.signature(predict_fn).parameters
+    except (TypeError, ValueError):
+        return False
 
 
 class GroqService:
@@ -17,12 +28,7 @@ class GroqService:
     """
 
     def __init__(self):
-        # ========================================================
-        # GROQ CLIENT cho Whisper STT
-        # Dùng pool nhiều key: GROQ_API_KEY lỗi thì tự chuyển sang GROQ_API_KEY_2
-        # ========================================================
         self.groq = get_groq_pool()
-        self.transcription_model = "whisper-large-v3-turbo"
 
         # ========================================================
         # PLUGGABLE AI MODEL INITIALIZATION
@@ -55,6 +61,11 @@ class GroqService:
             self.analysis_model = self.active_ai_model.split(":", 1)[1].strip()
             self.provider = get_model_provider(provider_name="llama_local", model_name=self.analysis_model)
 
+        elif key_lower.startswith("vllm:") or key_lower == "vllm":
+            model_part = self.active_ai_model.split(":", 1)[1].strip() if ":" in self.active_ai_model else (os.getenv("VLLM_MODEL") or "Qwen/Qwen3-4B")
+            self.analysis_model = model_part
+            self.provider = get_model_provider(provider_name="vllm", model_name=self.analysis_model)
+
         else:
             # Cho phép điền thẳng tên model Groq trong .env (vd: ACTIVE_AI_MODEL=qwen/qwen3.8-27b)
             self.analysis_model = self.active_ai_model
@@ -66,30 +77,18 @@ class GroqService:
 
     def transcribe(self, file_path: str) -> str:
         """
-        Chuyển file âm thanh thành văn bản
-        bằng Groq Whisper API.
+        Chuyển file âm thanh thành văn bản bằng Local STT (Zipformer).
+        Đã bỏ Groq Whisper API fallback.
         """
         if not os.path.exists(file_path):
             raise FileNotFoundError(f"Không tìm thấy file: {file_path}")
 
-        with open(file_path, "rb") as file:
-            audio_bytes = file.read()
+        from app.services.local_whisper_service import local_whisper_service
 
-        transcription = self.groq.call(
-            lambda client: client.audio.transcriptions.create(
-                file=(os.path.basename(file_path), audio_bytes),
-                model=self.transcription_model,
-                language="vi",
-                prompt="Giao dịch bán hàng, mua hàng, nhập kho, xuất kho, kiểm kho, ghi nợ, chi tiền, giá tiền, số lượng sản phẩm.",
-                temperature=0.0
-            )
-        )
+        if not local_whisper_service.is_available():
+            raise RuntimeError("Local STT (Zipformer) không khả dụng hoặc chưa bật LOCAL_STT_ENABLED.")
 
-        text = transcription.text.strip()
-        if is_speech_hallucination(text):
-            return ""
-
-        return text
+        return local_whisper_service.transcribe(file_path)
 
     # ============================================================
     # ANALYZE TRANSACTION
@@ -114,10 +113,8 @@ class GroqService:
             # business_type không được dùng trong prompt: LLM chỉ trích xuất intent/entity,
             # quy tắc theo loại hình kinh doanh do backend áp dụng (AGENTS.md 2.1)
             predict_kwargs = {"text": text, "knowledge": knowledge}
-            if system_prompt is not None:
-                import inspect
-                if "system_prompt" in inspect.signature(self.provider.predict).parameters:
-                    predict_kwargs["system_prompt"] = system_prompt
+            if system_prompt is not None and _accepts_system_prompt(self.provider.predict):
+                predict_kwargs["system_prompt"] = system_prompt
 
             benchmark_result = self.provider.predict(**predict_kwargs)
 

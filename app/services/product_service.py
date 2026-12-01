@@ -218,7 +218,21 @@ class ProductService:
                         f"[CẢNH BÁO] Đổi default_unit từ '{product.default_unit}' sang '{new_unit}' cho #{product_id} khi còn tồn kho {current_stock}"
                     )
 
-        return repo.update_product(db, product, data)
+        old_img = product.img
+        if "img" in data and isinstance(data["img"], str):
+            data["img"] = data["img"].strip() or None
+
+        updated = repo.update_product(db, product, data)
+
+        # Nếu người dùng đổi sang ảnh mới hoặc xóa ảnh -> dọn ảnh cũ trên Cloudinary
+        if "img" in data and old_img and old_img != updated.img:
+            try:
+                from app.services.cloudinary_service import delete_product_image_by_url
+                delete_product_image_by_url(old_img)
+            except Exception as exc:
+                logger.warning(f"Không xóa được ảnh cũ trên Cloudinary cho product #{product_id}: {exc}")
+
+        return updated
 
     @staticmethod
     def delete_product(product_id: int, user_id: int, db: Session):
@@ -236,12 +250,25 @@ class ProductService:
                 detail=f"Không thể xóa sản phẩm còn tồn kho ({current_stock} {unit_display}). Vui lòng xuất hết hàng hoặc điều chỉnh về 0 trước khi xóa."
             )
 
+        old_img = product.img
         if inv_repo.has_any_history(product_id=product_id):
+            product.img = None
             repo.soft_delete_product(db, product)
-            return {"success": True, "message": "Đã ẩn sản phẩm (giữ lịch sử giao dịch)", "mode": "soft_delete"}
+            mode = "soft_delete"
+            msg = "Đã ẩn sản phẩm (giữ lịch sử giao dịch)"
+        else:
+            repo.hard_delete_product(db, product)
+            mode = "hard_delete"
+            msg = "Đã xóa sản phẩm"
 
-        repo.hard_delete_product(db, product)
-        return {"success": True, "message": "Đã xóa sản phẩm", "mode": "hard_delete"}
+        if old_img:
+            try:
+                from app.services.cloudinary_service import delete_product_image_by_url
+                delete_product_image_by_url(old_img)
+            except Exception as exc:
+                logger.warning(f"Không xóa được ảnh sản phẩm trên Cloudinary cho product #{product_id}: {exc}")
+
+        return {"success": True, "message": msg, "mode": mode}
 
     @staticmethod
     def inventory_check(product_id: int, actual_quantity: float, note: Optional[str], reason: str, user_id: int, db: Session,

@@ -1,6 +1,8 @@
 from typing import List, Optional
 from datetime import datetime
-from fastapi import APIRouter, Depends, Query, HTTPException, status
+import asyncio
+import os
+from fastapi import APIRouter, Depends, File, Query, UploadFile, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.configs.database import get_db
@@ -68,6 +70,63 @@ from app.schemas.product_schema import (
     InventoryCheckRequest,
     ManualInventoryTransactionRequest,
 )
+
+
+# ==========================================
+# UPLOAD ẢNH SẢN PHẨM LÊN CLOUDINARY
+# ==========================================
+
+_ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/jpg", "image/png", "image/webp", "image/heic", "image/heif"}
+_ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}
+_MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
+
+
+@router.post("/products/upload-image", status_code=status.HTTP_201_CREATED)
+async def upload_product_image_route(
+    file: UploadFile = File(...),
+    user_id: int = Depends(get_current_user_id),
+):
+    from app.services.permission_service import PermissionService
+    if not (
+        PermissionService.has_permission(user_id, "product:create")
+        or PermissionService.has_permission(user_id, "product:update")
+    ):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Bạn không có quyền tải lên ảnh sản phẩm")
+
+    filename = file.filename or "product.jpg"
+    ext = os.path.splitext(filename)[1].lower()
+    ctype = (file.content_type or "").lower()
+    if ctype not in _ALLOWED_IMAGE_TYPES and ext not in _ALLOWED_IMAGE_EXTS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Định dạng ảnh không hợp lệ. Vui lòng chọn ảnh JPG, PNG, WEBP hoặc HEIC.",
+        )
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="File ảnh trống")
+    if len(content) > _MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Kích thước ảnh tối đa 10MB")
+
+    from app.services.cloudinary_service import upload_product_image
+    try:
+        uploaded = await asyncio.to_thread(
+            upload_product_image,
+            content,
+            filename,
+            f"voice_cashbook/products/u_{user_id}",
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Không thể tải ảnh lên Cloudinary: {exc}",
+        )
+
+    return {
+        "success": True,
+        "url": uploaded.get("secure_url") or uploaded.get("url"),
+        "public_id": uploaded.get("public_id"),
+    }
 
 
 # ==========================================

@@ -49,3 +49,4 @@ google-genai>=2.32.0
 webrtcvad-wheels>=2.0.14
 python-multipart>=0.0.32
 httpx>=0.28.1
+sherpa-onnx>=2.0.3

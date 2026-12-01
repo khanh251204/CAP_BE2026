@@ -5,6 +5,7 @@ from typing import Optional, List
 
 from app.services.audio.decoder import AudioDecoder, AudioProcessingError, AudioInvalidError, AudioTooShortError
 from app.services.audio.noise_suppression import NoiseSuppressor, FFmpegNoiseSuppressor
+from app.services.audio.quality import AudioQualityAnalyzer, AudioQualityMetrics
 from app.services.audio.vad import VoiceActivityDetector, NoSpeechError
 from app.services.audio.speaker_verification import SpeakerVerifier, DummySpeakerVerifier, SpeakerNotVerifiedError
 
@@ -13,16 +14,16 @@ logger = logging.getLogger(__name__)
 
 class AudioPipeline:
     """
-    Orchestration service độc lập cho xử lý âm thanh:
-    1. Decode/Convert -> WAV 16kHz Mono PCM 16-bit
-    2. Noise Suppression -> Giảm tiếng ồn nền tĩnh (FFmpeg afftdn)
-    3. VAD -> Nhận diện và trích xuất phân đoạn giọng nói kèm padding
-    4. Optional Speaker Verification -> Xác thực người nói (nếu bật)
-    5. Trả về đường dẫn file WAV đã được xử lý chuẩn cho Groq Whisper
-
-    Ràng buộc:
-    - Không gọi Groq, không parse intent, không truy cập database.
-    - Quản lý và dọn dẹp sạch sẽ toàn bộ file tạm sinh ra.
+    Orchestration service thích ứng (Adaptive) cho xử lý âm thanh:
+    1. Decode/Convert -> WAV 16kHz Mono PCM 16-bit (skip FFmpeg nếu input đã chuẩn).
+    2. Audio Quality Analysis (SNR, clipping, silence ratio, speech duration) trong RAM (< 5ms).
+    3. Adaptive Routing:
+       - Fast Path (âm thanh sạch, ít khoảng lặng): Bỏ qua Denoise & VAD rewrite, gửi thẳng decoded WAV.
+       - Recovery Path (nhiễu hoặc khoảng lặng dài):
+         * SNR thấp / clipping -> Denoise nhẹ nhàng (tránh mất âm tiết tiếng Việt / giọng địa phương).
+         * Khoảng lặng dài -> WebRTC VAD (mode 1 + padding 300ms) cắt bớt khoảng lặng.
+    4. Optional Speaker Verification (truyền user_id).
+    5. Dọn dẹp toàn bộ file trung gian.
     """
 
     def __init__(
@@ -30,65 +31,112 @@ class AudioPipeline:
         decoder: Optional[AudioDecoder] = None,
         noise_suppressor: Optional[NoiseSuppressor] = None,
         vad: Optional[VoiceActivityDetector] = None,
-        speaker_verifier: Optional[SpeakerVerifier] = None
+        speaker_verifier: Optional[SpeakerVerifier] = None,
+        quality_analyzer: Optional[AudioQualityAnalyzer] = None,
+        adaptive: bool = False,
     ):
         self.decoder = decoder or AudioDecoder()
         self.noise_suppressor = noise_suppressor or FFmpegNoiseSuppressor()
         self.vad = vad or VoiceActivityDetector()
         self.speaker_verifier = speaker_verifier or DummySpeakerVerifier()
+        self.quality_analyzer = quality_analyzer or AudioQualityAnalyzer()
+        self.adaptive = adaptive
+        self.last_metrics: Optional[AudioQualityMetrics] = None
 
     def process(self, input_path: str, user_id: Optional[int] = None) -> str:
         """
-        Thực hiện toàn bộ pipeline tiền xử lý audio.
-        Trả về đường dẫn file WAV đã qua xử lý.
+        Thực hiện pipeline tiền xử lý audio.
+        - Mặc định (adaptive=False): Decode -> WebRTC VAD (nhanh ~2.3ms, bỏ Denoise) -> Optional SV.
+        - Nếu adaptive=True: Decode -> Quality Analysis -> Fast Path / Recovery Path -> Optional SV.
         Người gọi chịu trách nhiệm xóa file cuối cùng sau khi sử dụng.
-        Tất cả các file trung gian (intermediate temp files) được tự động dọn dẹp tại đây.
         """
         intermediate_files: List[str] = []
         final_processed_path: Optional[str] = None
+        self.last_metrics = None
 
         try:
-            logger.info(f"Bắt đầu Audio Pipeline cho file: {os.path.basename(input_path)}")
+            logger.info(f"Bắt đầu Audio Pipeline cho file: {os.path.basename(input_path)} (adaptive={self.adaptive})")
 
             # Bước 1: Decode & Normalize format -> WAV 16kHz Mono PCM 16-bit
             tmp_decoded = tempfile.NamedTemporaryFile(suffix="_decoded.wav", delete=False)
             tmp_decoded.close()
             decoded_path = tmp_decoded.name
-            intermediate_files.append(decoded_path)
 
             self.decoder.decode_and_normalize(input_path, decoded_path)
-            logger.info("Audio decoded & format normalized")
 
-            # Bước 2: Noise Suppression -> Khử ồn nền
-            tmp_denoised = tempfile.NamedTemporaryFile(suffix="_denoised.wav", delete=False)
-            tmp_denoised.close()
-            denoised_path = tmp_denoised.name
-            intermediate_files.append(denoised_path)
+            if not self.adaptive:
+                # Chế độ mặc định (WebRTC VAD cố định): bỏ quality analyzer & FFmpeg denoise
+                intermediate_files.append(decoded_path)
+                tmp_vad = tempfile.NamedTemporaryFile(suffix="_vad.wav", delete=False)
+                tmp_vad.close()
+                vad_path = tmp_vad.name
+                self.vad.process(decoded_path, vad_path)
+                current_path = vad_path
+            else:
+                # Bước 2: Đánh giá chất lượng âm thanh (SNR, clipping, silence, speech duration)
+                metrics = self.quality_analyzer.analyze_wav(decoded_path)
+                self.last_metrics = metrics
+                logger.info(
+                    f"Audio quality: path={metrics.path_name}, snr={metrics.snr_db}dB, "
+                    f"silence={metrics.silence_ratio:.2f}, speech={metrics.speech_duration_sec}s, "
+                    f"clip={metrics.clipping_ratio:.4f}"
+                )
 
-            self.noise_suppressor.process(decoded_path, denoised_path)
-            logger.info("Noise suppression completed")
+                # Kiểm tra tiếng nói trước khi đi tiếp (tránh gọi Denoise / Whisper cho file im lặng)
+                if metrics.voiced_frames == 0 or metrics.speech_peak_db < -55.0:
+                    intermediate_files.append(decoded_path)
+                    raise NoSpeechError("Không phát hiện giọng nói.")
+                if metrics.voiced_frames < self.vad.min_speech_frames:
+                    intermediate_files.append(decoded_path)
+                    raise AudioTooShortError("Đoạn ghi âm quá ngắn.")
 
-            # Bước 3: VAD (Voice Activity Detection) -> Lọc giữ lại giọng nói kèm padding
-            tmp_vad = tempfile.NamedTemporaryFile(suffix="_vad.wav", delete=False)
-            tmp_vad.close()
-            vad_path = tmp_vad.name
-            # vad_path sẽ là output cuối cùng nếu mọi bước tiếp theo thành công
-            self.vad.process(denoised_path, vad_path)
-            logger.info("VAD detected speech")
+                # Bước 3: Adaptive Routing
+                if metrics.is_fast_path:
+                    # Fast Path: giữ nguyên decoded_path để tránh FFmpeg lần 2 và ghi file VAD dư thừa
+                    current_path = decoded_path
+                else:
+                    intermediate_files.append(decoded_path)
+                    current_path = decoded_path
+
+                    if metrics.need_denoise:
+                        tmp_denoised = tempfile.NamedTemporaryFile(suffix="_denoised.wav", delete=False)
+                        tmp_denoised.close()
+                        denoised_path = tmp_denoised.name
+
+                        # Nhiễu vừa (12-18dB): tn=0 nhẹ nhàng để giữ âm tiết/giọng địa phương.
+                        # Nhiễu nặng (< 12dB): bật tn=1 với ngưỡng -25dB.
+                        if isinstance(self.noise_suppressor, FFmpegNoiseSuppressor):
+                            severe_noise = metrics.snr_db < 12.0
+                            self.noise_suppressor.process(
+                                current_path,
+                                denoised_path,
+                                noise_floor_db=-25.0 if severe_noise else -30.0,
+                                track_noise=severe_noise,
+                            )
+                        else:
+                            self.noise_suppressor.process(current_path, denoised_path)
+
+                        if metrics.need_vad:
+                            intermediate_files.append(denoised_path)
+                        current_path = denoised_path
+
+                    if metrics.need_vad:
+                        tmp_vad = tempfile.NamedTemporaryFile(suffix="_vad.wav", delete=False)
+                        tmp_vad.close()
+                        vad_path = tmp_vad.name
+                        self.vad.process(current_path, vad_path)
+                        current_path = vad_path
 
             # Bước 4: Optional Speaker Verification
-            if self.speaker_verifier.verify(vad_path, user_id=user_id) is False:
+            if self.speaker_verifier.verify(current_path, user_id=user_id) is False:
                 logger.warning("Speaker verification failed: Giọng nói không khớp")
-                # Đưa vad_path vào danh sách cần dọn dẹp vì bị reject
-                intermediate_files.append(vad_path)
+                intermediate_files.append(current_path)
                 raise SpeakerNotVerifiedError("Không xác định được giọng nói người dùng.")
 
-            logger.info("Speaker verification passed (hoặc đang disabled)")
-            final_processed_path = vad_path
+            final_processed_path = current_path
             return final_processed_path
 
-        except Exception as e:
-            # Nếu có lỗi ở bất kỳ bước nào, xóa luôn cả final_processed_path nếu đã tạo
+        except Exception:
             if final_processed_path and os.path.exists(final_processed_path):
                 try:
                     os.remove(final_processed_path)
@@ -97,9 +145,8 @@ class AudioPipeline:
             raise
 
         finally:
-            # Dọn dẹp sạch sẽ toàn bộ các file trung gian (decoded, denoised)
             for f in intermediate_files:
-                if os.path.exists(f):
+                if f != final_processed_path and os.path.exists(f):
                     try:
                         os.remove(f)
                     except Exception as ex:

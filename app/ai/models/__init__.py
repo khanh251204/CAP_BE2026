@@ -36,8 +36,11 @@ def get_model_provider(
     elif prov == "ollama":
         from app.ai.models.ollama_model import OllamaModel
         return OllamaModel(model_name=resolved_name, **kwargs)
+    elif prov in ("vllm", "openai_compatible"):
+        from app.ai.models.vllm_model import VLLMModel
+        return VLLMModel(model_name=resolved_name, **kwargs)
     else:
-        raise ValueError(f"Không hỗ trợ model provider: '{provider_name}'. Chỉ hỗ trợ 'groq', 'llama_local' hoặc 'ollama'.")
+        raise ValueError(f"Không hỗ trợ model provider: '{provider_name}'. Chỉ hỗ trợ 'groq', 'llama_local', 'ollama' hoặc 'vllm'.")
 
 
 __all__ = ["ModelProvider", "GroqModel", "get_model_provider"]

@@ -6,7 +6,8 @@ from sqlalchemy import (
     Numeric,
     Enum,
     Text,
-    DateTime
+    DateTime,
+    Index
 )
 from sqlalchemy.orm import relationship, synonym
 from datetime import datetime
@@ -16,6 +17,10 @@ from app.configs.database import Base
 
 class Transaction(Base):
     __tablename__ = "Transaction"
+    __table_args__ = (
+        Index("ix_transaction_user_date", "user_id", "transaction_date"),
+        Index("ix_transaction_user_payment_date", "user_id", "payment_status", "transaction_date"),
+    )
 
     transaction_id = Column(
         Integer,

@@ -67,6 +67,10 @@ def list_transactions(
         None,
         description="Lọc theo phương thức nhập (VOICE, MANUAL)"
     ),
+    region: Optional[str] = Query(
+        None,
+        description="Lọc theo khu vực: HUE (Huế), OTHER (Tỉnh khác), hoặc tên tỉnh/thành"
+    ),
     date_from: Optional[str] = Query(
         None, alias="from",
         description="Ngày bắt đầu (ISO 8601, ví dụ 2024-01-01)"
@@ -99,6 +103,7 @@ def list_transactions(
         intent_type=intent_type,
         payment_status=payment_status,
         input_method=input_method,
+        region=region,
         date_from=date_from,
         date_to=date_to,
         group=group,
@@ -124,6 +129,7 @@ def get_transaction_summary(
     intent_type: Optional[str] = Query(None),
     payment_status: Optional[str] = Query(None),
     input_method: Optional[str] = Query(None),
+    region: Optional[str] = Query(None),
     date_from: Optional[str] = Query(None, alias="from"),
     date_to: Optional[str] = Query(None, alias="to"),
     db: Session = Depends(get_db),
@@ -136,6 +142,7 @@ def get_transaction_summary(
         intent_type=intent_type,
         payment_status=payment_status,
         input_method=input_method,
+        region=region,
         date_from=date_from,
         date_to=date_to,
     )

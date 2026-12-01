@@ -8,6 +8,7 @@ from app.models.transaction_model import Transaction
 from app.models.user_model import User
 from app.models.intent_model import Intent
 from app.utils.vn_search import vn_ilike
+from app.utils.region_helper import build_region_sql_condition
 
 
 class AdminVoiceRepository:
@@ -17,6 +18,7 @@ class AdminVoiceRepository:
         search: Optional[str] = None,
         user_id: Optional[int] = None,
         intent: Optional[str] = None,
+        region: Optional[str] = None,
         confidence_min: Optional[float] = None,
         confidence_max: Optional[float] = None,
         from_date: Optional[datetime] = None,
@@ -24,7 +26,7 @@ class AdminVoiceRepository:
     ) -> list:
         filters = []
 
-        # 1. Search transcript, user name, email, phone, intent, voice_id (hỗ trợ tìm không dấu)
+        # 1. Search transcript, user name, email, phone, region, intent, voice_id (hỗ trợ tìm không dấu)
         if search and search.strip():
             raw_kw = search.strip()
             search_conds = [
@@ -32,6 +34,7 @@ class AdminVoiceRepository:
                 vn_ilike(User.full_name, raw_kw),
                 vn_ilike(User.email, raw_kw),
                 vn_ilike(User.phone_number, raw_kw),
+                vn_ilike(User.region, raw_kw),
                 vn_ilike(VoiceRecord.intent, raw_kw),
                 vn_ilike(Intent.intent_name, raw_kw),
             ]
@@ -60,6 +63,11 @@ class AdminVoiceRepository:
                 )
             )
 
+        # 4. Filter region (HUE / OTHER / tên tỉnh thành)
+        region_cond = build_region_sql_condition(User.region, region)
+        if region_cond is not None:
+            filters.append(region_cond)
+
         # 5. Confidence range
         if confidence_min is not None:
             filters.append(VoiceRecord.confidence >= confidence_min)
@@ -83,6 +91,7 @@ class AdminVoiceRepository:
         search: Optional[str] = None,
         user_id: Optional[int] = None,
         intent: Optional[str] = None,
+        region: Optional[str] = None,
         status: Optional[str] = None,
         confidence_min: Optional[float] = None,
         confidence_max: Optional[float] = None,
@@ -116,6 +125,7 @@ class AdminVoiceRepository:
             search=search,
             user_id=user_id,
             intent=intent,
+            region=region,
             confidence_min=confidence_min,
             confidence_max=confidence_max,
             from_date=from_date,
@@ -159,6 +169,7 @@ class AdminVoiceRepository:
         search: Optional[str] = None,
         user_id: Optional[int] = None,
         intent: Optional[str] = None,
+        region: Optional[str] = None,
         confidence_min: Optional[float] = None,
         confidence_max: Optional[float] = None,
         from_date: Optional[datetime] = None,
@@ -201,6 +212,7 @@ class AdminVoiceRepository:
             search=search,
             user_id=user_id,
             intent=intent,
+            region=region,
             confidence_min=confidence_min,
             confidence_max=confidence_max,
             from_date=from_date,

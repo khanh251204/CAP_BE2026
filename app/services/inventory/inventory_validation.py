@@ -164,16 +164,16 @@ class InventoryValidationMixin:
                 })
                 continue
 
-            # RESELLER có thành phẩm / nguyên liệu (khai định mức) thì theo đúng luật của PRODUCER
-            if business_type == "PRODUCER" or product_type in ("RAW_MATERIAL", "FINISHED_GOOD"):
-                if product_type == "RAW_MATERIAL":
-                    return {
-                        "valid": False,
-                        "error_code": "CANNOT_SELL_RAW_MATERIAL",
-                        "message": f"Sản phẩm '{actual_name}' là nguyên liệu sản xuất (RAW_MATERIAL), không thể bán trực tiếp dưới dạng thành phẩm."
-                    }
-                else:
-                    can_deduct = (current_stock >= qty)
+            if product_type == "RAW_MATERIAL":
+                return {
+                    "valid": False,
+                    "error_code": "CANNOT_SELL_RAW_MATERIAL",
+                    "message": f"Sản phẩm '{actual_name}' là nguyên liệu sản xuất (RAW_MATERIAL), không thể bán trực tiếp dưới dạng thành phẩm."
+                }
+            if product_type == "FINISHED_GOOD":
+                from app.services.bom_service import BomService
+                has_bom = bool(BomService(self.db).get_lines_by_finished(user_id, [product_id]).get(product_id))
+                if has_bom or current_stock >= qty:
                     validated_items.append({
                         "product_id": product_id,
                         "product_obj": product_obj,
@@ -181,7 +181,7 @@ class InventoryValidationMixin:
                         "quantity": qty,
                         "product_type": product_type,
                         "current_stock": current_stock,
-                        "can_deduct_stock": can_deduct
+                        "can_deduct_stock": current_stock >= qty,
                     })
                     continue
 

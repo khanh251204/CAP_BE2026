@@ -69,12 +69,20 @@ class InventoryService:
         account = AccountService.get_default_account(db=self.db, user_id=user_id)
         return (account.account_id if account else None), None
 
-    def _create_new_product(self, user_id: int, payload: Dict[str, Any], name: str, unit: Any = None, price: Any = None):
+    def _create_new_product(
+        self,
+        user_id: int,
+        payload: Dict[str, Any],
+        name: str,
+        unit: Any = None,
+        price: Any = None,
+        item_spec: Any = None,
+    ):
         """
-        Tạo sản phẩm chưa có trong danh mục nếu bản nháp đã đánh dấu payload["new_product"].
+        Tạo sản phẩm chưa có trong danh mục nếu bản nháp đã đánh dấu item["new_product"] hoặc payload["new_product"].
         Chưa commit: sản phẩm được commit cùng giao dịch, lỗi thì rollback cả hai.
         """
-        spec = payload.get(NEW_PRODUCT_KEY)
+        spec = item_spec if isinstance(item_spec, dict) else payload.get(NEW_PRODUCT_KEY)
         if not isinstance(spec, dict):
             return None
         product, created = get_or_create_from_spec(self.db, user_id, name, spec, unit=unit, unit_price=price)
@@ -122,6 +130,7 @@ class InventoryService:
                         user_id, payload, p_name,
                         unit=item.get("unit"),
                         price=item.get("unit_price") if item.get("unit_price") is not None else item.get("price"),
+                        item_spec=item.get(NEW_PRODUCT_KEY),
                     )
                     if not new_product:
                         raise ValueError(f"Không tìm thấy sản phẩm '{p_name}' trong hệ thống.")
@@ -494,6 +503,17 @@ class InventoryService:
                     stock_out_qty = qty
                 elif policy == MADE_TO_ORDER:
                     stock_out_qty = min(qty, max(current_stock, Decimal("0")))
+                    if stock_out_qty < qty and not bom_lines.get(product_id):
+                        self.db.rollback()
+                        return {
+                            "status": "out_of_stock",
+                            "error_code": ERROR_INSUFFICIENT_STOCK,
+                            "success": False,
+                            "message": (
+                                f"Sản phẩm '{display_name}' không đủ tồn kho (Tồn: {current_stock}, Yêu cầu: {qty}) "
+                                f"và chưa khai báo định mức nguyên liệu."
+                            ),
+                        }
                 else:
                     stock_out_qty = Decimal("0")
 
@@ -816,8 +836,12 @@ class InventoryService:
 
     def _bom_with_stock(self, user_id: int, product_id: int) -> List[Dict[str, Any]]:
         lines = BomService(self.db).get_lines_by_finished(user_id, [product_id]).get(product_id, [])
+        if not lines:
+            return []
+        material_ids = [line["material_product_id"] for line in lines]
+        stock_map = self.repo.get_latest_stocks_for_user(user_id, material_ids)
         return [
-            {**line, "quantity_in_stock": float(self.repo.get_latest_stock(user_id, line["material_product_id"]))}
+            {**line, "quantity_in_stock": float(stock_map.get(line["material_product_id"], Decimal("0.0")))}
             for line in lines
         ]
 

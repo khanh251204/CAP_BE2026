@@ -94,12 +94,15 @@ def quantity_was_spoken(text: str, product: Any, unit: Any = None) -> Optional[b
     """
     Người dùng có nói số lượng không. Số lượng đứng trước tên sản phẩm ("bán 2 lốc sữa chua")
     hoặc ngay trước đơn vị phía sau tên ("bán sữa chua 2 lốc").
+    Loại bỏ các token tiền tệ đã chuẩn hóa ("50000 đồng") trước khi kiểm tra để tránh nhầm giá thành số lượng.
     Trả về None nếu không tìm thấy tên sản phẩm trong câu (không đủ căn cứ để kết luận).
     """
     if _is_empty(text) or _is_empty(product):
         return None
-    t = str(text).lower()
-    p = str(product).lower().strip()
+    # Loại bỏ biểu thức tiền đã chuẩn hóa ("50000 đồng") khỏi vùng kiểm tra số lượng
+    t = re.sub(r"-?\d+(?:[.,]\d+)?\s*đồng\b", " ", str(text).lower())
+    t = re.sub(r"\s+", " ", t).strip()
+    p = re.sub(r"\s+", " ", str(product).lower().strip())
     idx = t.find(p)
     if idx < 0:
         return None
@@ -119,6 +122,52 @@ def drop_unspoken_quantity(intent: Optional[str], entities: dict, text: str) -> 
     if quantity_was_spoken(text, entities.get("product"), entities.get("unit")) is False:
         return {**entities, "quantity": None}
     return entities
+
+
+_PRICE_INTENTS = frozenset({"ban_hang", "mua_hang", "nhap_hang"})
+_MONEY_EXPR_RE = re.compile(
+    r"(?:"
+    r"\d+(?:[.,]\d+)?\s*(?:đồng|k|ngàn|nghìn|triệu|trăm|củ|xị|cành|đ|vnd)\b"
+    r"|(?:giá|bán\s+giá|nhập\s+giá|hết|tổng|thành\s+tiền)\s*\d+(?:[.,]\d+)?"
+    r"|\b\d{1,3}(?:[.,]\d{3})+\b"
+    r"|\b\d{4,}\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def price_was_spoken(text: str) -> Optional[bool]:
+    """Kiểm tra người dùng có thực sự nói giá/số tiền trong câu không (tránh LLM bịa giá)."""
+    if _is_empty(text):
+        return None
+    t = re.sub(r"\s+", " ", str(text).lower()).strip()
+    return bool(_MONEY_EXPR_RE.search(t))
+
+
+def drop_unspoken_price(intent: Optional[str], entities: dict, text: str) -> dict:
+    """Xóa price/unit_price/total_price nếu LLM tự bịa khi người dùng không nói giá, để ưu tiên lấy giá từ DB."""
+    if intent not in _PRICE_INTENTS:
+        return entities
+    if price_was_spoken(text) is not False:
+        return entities
+
+    cleaned = dict(entities)
+    for field in ("price", "unit_price", "total_price"):
+        if field in cleaned:
+            cleaned[field] = None
+    if isinstance(cleaned.get("items"), list):
+        new_items = []
+        for it in cleaned["items"]:
+            if isinstance(it, dict):
+                it_copy = dict(it)
+                for field in ("price", "unit_price", "total_price"):
+                    if field in it_copy:
+                        it_copy[field] = None
+                new_items.append(it_copy)
+            else:
+                new_items.append(it)
+        cleaned["items"] = new_items
+    return cleaned
 
 
 # ---------------------------------------------------------------------------

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import select, func, desc, or_, case
 
 from app.models.product_model import Product
+from app.models.bom_model import BillOfMaterial
 from app.models.user_model import User
 from app.models.inventory_model import InventoryTransaction
 from app.models.transactionDetail_model import TransactionDetail
@@ -69,6 +70,7 @@ class AdminProductService:
         search: Optional[str] = None,
         product_type: Optional[str] = None,
         is_active: Optional[bool] = None,
+        missing_price: Optional[bool] = None,
         user_id: Optional[int] = None,
         sort_by: str = "created_at",
         sort_order: str = "desc",
@@ -94,6 +96,12 @@ class AdminProductService:
         if is_active is not None:
             stmt = stmt.filter(Product.is_active == is_active)
             count_stmt = count_stmt.filter(Product.is_active == is_active)
+
+        # === Filter: missing_price (unit_price <= 0 or NULL) ===
+        if missing_price is True:
+            no_price_cond = or_(Product.unit_price.is_(None), Product.unit_price <= 0)
+            stmt = stmt.filter(no_price_cond)
+            count_stmt = count_stmt.filter(no_price_cond)
 
         # === Search: product_name, owner full_name, email, store_name ===
         if search:
@@ -135,15 +143,24 @@ class AdminProductService:
         products = db.scalars(stmt).unique().all()
         total_pages = ceil(total / limit) if limit > 0 else 0
 
-        # === Serialize items with stock calculation ===
+        # === Serialize items with stock & BOM (batch queries thay vì N+1) ===
         inv_repo = InventoryStockRepository(db)
+        stock_map = inv_repo.get_latest_stocks_batch([(p.user_id, p.product_id) for p in products])
+        bom_map = _load_bom_map(db, [p.product_id for p in products])
         items = []
         for p in products:
             user_obj = p.user
             if user_obj is None and p.user_id:
                 user_obj = db.query(User).filter(User.user_id == p.user_id).first()
-            stock = float(inv_repo.get_latest_stock(user_id=p.user_id, product_id=p.product_id))
-            items.append(_serialize_product_item(p, stock_quantity=stock, user=user_obj))
+            stock = float(stock_map.get((p.user_id, p.product_id), 0.0))
+            items.append(
+                _serialize_product_item(
+                    p,
+                    stock_quantity=stock,
+                    user=user_obj,
+                    bom_items=bom_map.get(p.product_id, []),
+                )
+            )
 
         return {
             "items": items,
@@ -199,7 +216,13 @@ class AdminProductService:
         if user_obj is None and product.user_id:
             user_obj = db.query(User).filter(User.user_id == product.user_id).first()
 
-        data = _serialize_product_item(product, stock_quantity=stock_quantity, user=user_obj)
+        bom_map = _load_bom_map(db, [product.product_id])
+        data = _serialize_product_item(
+            product,
+            stock_quantity=stock_quantity,
+            user=user_obj,
+            bom_items=bom_map.get(product.product_id, []),
+        )
         data.update({
             "total_imported": total_imported,
             "total_sold": total_sold,
@@ -268,7 +291,38 @@ def _serialize_user(user: Optional[User]) -> Optional[Dict]:
     }
 
 
-def _serialize_product_item(p: Product, stock_quantity: float = 0.0, user: Optional[User] = None) -> Dict:
+def _load_bom_map(db: Session, product_ids: List[int]) -> Dict[int, List[Dict]]:
+    """Tải hàng loạt định lượng BOM đang hoạt động theo danh sách finished_product_id."""
+    if not product_ids:
+        return {}
+    rows = (
+        db.query(BillOfMaterial, Product.product_name, Product.default_unit)
+        .join(Product, Product.product_id == BillOfMaterial.material_product_id)
+        .filter(
+            BillOfMaterial.finished_product_id.in_(product_ids),
+            BillOfMaterial.is_active == True,  # noqa: E712
+        )
+        .order_by(BillOfMaterial.bom_id.asc())
+        .all()
+    )
+    bom_map: Dict[int, List[Dict]] = {}
+    for bom, mat_name, mat_unit in rows:
+        bom_map.setdefault(bom.finished_product_id, []).append({
+            "bom_id": bom.bom_id,
+            "material_product_id": bom.material_product_id,
+            "material_name": mat_name or f"SP #{bom.material_product_id}",
+            "quantity_per_unit": _safe_float(bom.quantity_per_unit),
+            "unit": bom.unit or mat_unit,
+        })
+    return bom_map
+
+
+def _serialize_product_item(
+    p: Product,
+    stock_quantity: float = 0.0,
+    user: Optional[User] = None,
+    bom_items: Optional[List[Dict]] = None,
+) -> Dict:
     owner_obj = user if user is not None else getattr(p, "user", None)
     owner_dict = _serialize_user(owner_obj)
 
@@ -297,6 +351,7 @@ def _serialize_product_item(p: Product, stock_quantity: float = 0.0, user: Optio
         "min_quantity": _safe_float(p.min_quantity),
         "is_active": p.is_active,
         "stock_quantity": stock_quantity,
+        "bom_items": bom_items or [],
         "created_at": p.created_at,
         "updated_at": p.updated_at,
     }

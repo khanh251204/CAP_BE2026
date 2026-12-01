@@ -83,16 +83,18 @@ class DebtQueryController:
     def pay_debt_exact(
         debt_id: int,
         user_id: int,
-        account_id: int,
+        account_id: Optional[int],
         amount: float,
         db: Session,
         payment_date: Optional[datetime] = None,
-        note: Optional[str] = None
+        note: Optional[str] = None,
+        payment_method: Optional[str] = None,
     ) -> Dict[str, Any]:
         res = DebtService.pay_debt_exact(
             debt_id=debt_id,
             user_id=user_id,
             account_id=account_id,
+            payment_method=payment_method,
             amount=amount,
             payment_date=payment_date,
             note=note,

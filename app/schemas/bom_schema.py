@@ -42,6 +42,7 @@ class BomSummaryMaterial(BaseModel):
     material_name: str
     quantity_per_unit: float
     unit: Optional[str] = None
+    material_stock: Optional[float] = Field(None, description="Tồn kho hiện tại của nguyên liệu (theo đơn vị kho)")
 
 
 class BomSummaryItem(BaseModel):
@@ -49,4 +50,12 @@ class BomSummaryItem(BaseModel):
     finished_product_id: int
     product_name: str
     default_unit: Optional[str] = None
+    max_producible: Optional[int] = Field(
+        None,
+        description="Dự báo số lượng tối đa có thể bán hôm nay dựa trên tồn kho nguyên liệu (null nếu chưa có định mức)",
+    )
+    limiting_material: Optional[str] = Field(
+        None,
+        description="Nguyên liệu đang giới hạn số lượng bán được nhiều nhất",
+    )
     materials: List[BomSummaryMaterial]

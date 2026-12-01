@@ -1,10 +1,10 @@
 """
-Định mức nguyên vật liệu (BOM) cho PRODUCER và RESELLER (cùng một cách).
+Định mức nguyên vật liệu (BOM) cho cả 3 mô hình kinh doanh (PRODUCER, RESELLER, SERVICE).
 
 Quy tắc khai báo:
-- User PRODUCER hoặc RESELLER (SERVICE không quản lý kho nên không có định mức).
-- Thành phẩm phải là FINISHED_GOOD, nguyên liệu phải là RAW_MATERIAL, cùng user, đang kinh doanh.
-  (Nguyên liệu không thể có BOM nên không có BOM lồng nhiều tầng.)
+- Hỗ trợ cả 3 mô hình: PRODUCER, RESELLER, SERVICE.
+- Thành phẩm phải là FINISHED_GOOD, nguyên liệu phải là RAW_MATERIAL hoặc RESALE, cùng user, đang kinh doanh.
+  (Nguyên liệu / hàng bán lại không thể có BOM nên không có BOM lồng nhiều tầng.)
 - Định mức > 0 và tối đa 2 chữ số thập phân: Inventory_Transaction chỉ lưu 2 chữ số lẻ,
   định mức lẻ hơn sẽ bị làm tròn khi trừ kho -> yêu cầu đổi đơn vị nhỏ hơn (kg -> g).
 """
@@ -23,6 +23,7 @@ from app.services.sales_policy import get_user_business_type, is_unit_valid, nor
 
 MAX_DECIMAL_PLACES = 2
 ERROR_INSUFFICIENT_MATERIAL = "INSUFFICIENT_MATERIAL"
+ALLOWED_MATERIAL_TYPES = {"RAW_MATERIAL", "RESALE"}
 _CENT = Decimal("0.01")
 
 
@@ -145,7 +146,7 @@ def product_change_conflict(db: Session, user_id: int, product: Product, data: D
             )
 
     if new_type != old_type:
-        if old_type == "RAW_MATERIAL":
+        if old_type in ALLOWED_MATERIAL_TYPES and new_type not in ALLOWED_MATERIAL_TYPES:
             dishes = dishes_using()
             if dishes:
                 return (
@@ -247,7 +248,9 @@ class BomService:
         return result
 
     def list_boms(self, user_id: int) -> List[Dict[str, Any]]:
-        """Mọi thành phẩm đang kinh doanh của user, kèm định mức (rỗng = chưa khai báo)."""
+        """Mọi thành phẩm đang kinh doanh của user, kèm định mức và dự báo số lượng bán tối đa theo tồn nguyên liệu."""
+        from app.repositories.inventory.inventory_stock_repo import InventoryStockRepository
+
         products = (
             self.db.query(Product)
             .filter(
@@ -259,15 +262,44 @@ class BomService:
             .all()
         )
         lines = self.get_lines_by_finished(user_id, [p.product_id for p in products])
-        return [
-            {
+        mat_ids = sorted({
+            line["material_product_id"]
+            for mats in lines.values()
+            for line in mats
+        })
+        stock_map = InventoryStockRepository(self.db).get_latest_stocks_batch(
+            [(user_id, mid) for mid in mat_ids]
+        )
+
+        items: List[Dict[str, Any]] = []
+        for p in products:
+            mats = lines.get(p.product_id, [])
+            max_producible: Optional[int] = None
+            limiting_material: Optional[str] = None
+            enriched_mats: List[Dict[str, Any]] = []
+
+            for m in mats:
+                raw_stock = stock_map.get((user_id, m["material_product_id"]), Decimal("0"))
+                mat_stock = max(raw_stock, Decimal("0"))
+                qpu = Decimal(str(m["quantity_per_unit"]))
+                can_make = int(mat_stock // qpu) if qpu > 0 else 0
+                if max_producible is None or can_make < max_producible:
+                    max_producible = can_make
+                    limiting_material = m["material_name"]
+                enriched_mats.append({
+                    **m,
+                    "material_stock": float(mat_stock),
+                })
+
+            items.append({
                 "finished_product_id": p.product_id,
                 "product_name": p.product_name,
                 "default_unit": p.default_unit,
-                "materials": lines.get(p.product_id, []),
-            }
-            for p in products
-        ]
+                "max_producible": max_producible,
+                "limiting_material": limiting_material,
+                "materials": enriched_mats,
+            })
+        return items
 
     @staticmethod
     def _to_stock_unit(quantity: Any, unit: Any, material: Product, extra_units: Any) -> Any:
@@ -292,12 +324,6 @@ class BomService:
 
     def replace_bom(self, user_id: int, product_id: int, materials: List[Dict[str, Any]]) -> Dict[str, Any]:
         """Ghi đè toàn bộ định mức của thành phẩm (dòng không còn trong danh sách -> xóa mềm)."""
-        if get_user_business_type(self.db, user_id) == "SERVICE":
-            raise HTTPException(
-                status.HTTP_400_BAD_REQUEST,
-                "Dịch vụ không quản lý kho nên không khai báo định mức nguyên liệu được",
-            )
-
         product = self._get_finished_product(user_id, product_id)
         if not product.is_active:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Sản phẩm '{product.product_name}' đã ngừng kinh doanh")
@@ -321,10 +347,15 @@ class BomService:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, f"Không tìm thấy nguyên liệu có ID {mid}")
             if not mat.is_active:
                 raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Nguyên liệu '{mat.product_name}' đã ngừng kinh doanh")
-            if normalize_product_type(mat.product_type) != "RAW_MATERIAL":
+            if mid == product_id:
                 raise HTTPException(
                     status.HTTP_400_BAD_REQUEST,
-                    f"'{mat.product_name}' không phải nguyên liệu (RAW_MATERIAL)",
+                    f"'{mat.product_name}' không thể tự làm nguyên liệu cho chính nó",
+                )
+            if normalize_product_type(mat.product_type) not in ALLOWED_MATERIAL_TYPES:
+                raise HTTPException(
+                    status.HTTP_400_BAD_REQUEST,
+                    f"'{mat.product_name}' phải là nguyên liệu (RAW_MATERIAL) hoặc hàng bán lại (RESALE)",
                 )
             wanted[mid] = _to_quantity(
                 self._to_stock_unit(m.get("quantity_per_unit"), m.get("unit"), mat, material_units.get(mid)),

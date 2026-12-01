@@ -115,6 +115,7 @@ def get_products_with_stock(db: Session, user_id: int):
             "product_id": product.product_id,
             "user_id": product.user_id,
             "name": product.product_name,
+            "img": product.img,
             "default_unit": product.default_unit,
             "product_type": getattr(product, "product_type", "RESALE"),
             "unit_price": float(product.unit_price) if product.unit_price else 0.0,

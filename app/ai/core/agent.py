@@ -1,11 +1,13 @@
 import asyncio
 import importlib
 import inspect
+from functools import lru_cache
 from typing import Any, Optional
 
 from app.ai.core.router import IntentRouter
 from app.services.ai_feature_service import UserAIConfig, get_user_ai_config, locked_intent_message
 from app.ai.intents.missing_info import (
+    drop_unspoken_price,
     drop_unspoken_quantity,
     fill_missing_amount,
     missing_message,
@@ -36,6 +38,14 @@ CONFIRM_WORDS = {
     "uh",
     "yes"
 }
+
+
+@lru_cache(maxsize=64)
+def _accepts_param(fn: Any, param_name: str) -> bool:
+    try:
+        return param_name in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
 
 
 class Agent:
@@ -94,8 +104,8 @@ class Agent:
                     "payload": pending["payload"]
                 }
 
-        # 1b. Kiểm tra gói tính năng AI của tài khoản (cache RAM 30s)
-        ai_config = get_user_ai_config(user_id)
+        # 1b. Kiểm tra gói tính năng AI của tài khoản (cache RAM 30s; offload sang thread nếu miss cache)
+        ai_config = await asyncio.to_thread(get_user_ai_config, user_id)
         if ai_config.is_ai_locked:
             return {
                 "success": False,
@@ -124,7 +134,7 @@ class Agent:
 
         # 3. LLM Analysis (truyền system_prompt rút gọn theo gói của user nếu có giới hạn)
         pruned_prompt = ai_config.build_system_prompt()
-        if pruned_prompt is not None and "system_prompt" in inspect.signature(self.llm.analyze_transaction).parameters:
+        if pruned_prompt is not None and _accepts_param(self.llm.analyze_transaction, "system_prompt"):
             analysis = await asyncio.to_thread(
                 self.llm.analyze_transaction,
                 input_to_model,
@@ -159,8 +169,9 @@ class Agent:
             "original_text": text,
             "input_source": "FORM",
         }
+        ai_config = await asyncio.to_thread(get_user_ai_config, user_id)
         return await self._handle_analysis(
-            user_id, text, text, analysis, structured=True, ai_config=get_user_ai_config(user_id)
+            user_id, text, text, analysis, structured=True, ai_config=ai_config
         )
 
     async def _handle_analysis(
@@ -241,19 +252,20 @@ class Agent:
         # 6b. Bán nợ có hàng (product + quantity) luôn đi qua ban_hang để trừ kho,
         # kể cả khi LLM phân loại là khach_ghi_no
         llm_intent = intent
-        intent, entities = resolve_credit_sale_intent(intent, entities)
+        intent, entities = resolve_credit_sale_intent(intent, entities, None if structured else input_to_model)
         # LLM tự đoán quantity (vd "Bán lốc sữa chua 50000" -> 1): bỏ đi để validator hỏi lại số lượng.
         # Phải chạy trước resolve_total_price, nếu không đơn giá bị tính từ số lượng đoán.
         guessed_qty = entities.get("quantity")
         if not structured:
             entities = drop_unspoken_quantity(intent, entities, input_to_model)
+            entities = drop_unspoken_price(intent, entities, input_to_model)
         # Câu có "chưa trả tiền", "ghi nợ", "bán chịu"... -> bán / nhập NỢ (payment = PENDING), dù LLM bỏ sót
         if not structured and intent in ("ban_hang", "mua_hang", "nhap_hang"):
             entities = {**entities, "payment": resolve_payment(entities.get("payment"), input_to_model)}
         # "mới trả 20k", "đưa trước 200k còn lại ghi nợ", "trả một nửa" -> số tiền / tỉ lệ đã trả (phần còn lại ghi nợ)
         if not structured:
             entities = resolve_amount_paid(intent, entities, input_to_model)
-        entities = resolve_total_price(intent, entities)
+        entities = resolve_total_price(intent, entities, input_to_model)
         llm_payment = (analysis.get("entities") or {}).get("payment")
         paid_found = entities.get("amount_paid") is not None or entities.get("amount_paid_ratio") is not None
         if (

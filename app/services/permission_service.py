@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, FrozenSet, Optional, Tuple
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.configs.permissions import (
     DEFAULT_ROLE_PERMISSIONS,
@@ -79,7 +79,12 @@ class PermissionService:
             from app.configs.database import SessionLocal
             db = SessionLocal()
         try:
-            user = db.query(User).filter(User.user_id == user_id).first()
+            user = (
+                db.query(User)
+                .options(joinedload(User.role_rel).joinedload(Role.permissions))
+                .filter(User.user_id == user_id)
+                .first()
+            )
             if not user:
                 return UserAccess(user_id, False, "", frozenset())
             # Admin khóa tài khoản -> chặn ngay cả khi access token cũ chưa hết hạn
@@ -88,7 +93,12 @@ class PermissionService:
             role = user.role_rel
             if role is None:
                 # Tài khoản cũ chưa gán role -> áp quyền của role mặc định
-                role = db.query(Role).filter(Role.role_name == FALLBACK_ROLE).first()
+                role = (
+                    db.query(Role)
+                    .options(joinedload(Role.permissions))
+                    .filter(Role.role_name == FALLBACK_ROLE)
+                    .first()
+                )
                 if role is None:
                     return UserAccess(
                         user_id, True, FALLBACK_ROLE,

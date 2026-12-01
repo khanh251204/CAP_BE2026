@@ -48,6 +48,48 @@ class AdminVoiceService:
         return {}
 
     @classmethod
+    def extract_pipeline_timing(cls, record: Any, llm_data: Dict[str, Any]) -> Dict[str, Any]:
+        """Tách thời gian xử lý Voice (STT) và NLP (LLM) từ `_pipeline_timing` hoặc bản ghi chỉ mới qua bước STT."""
+        timing = llm_data.get("_pipeline_timing") if isinstance(llm_data.get("_pipeline_timing"), dict) else {}
+        if timing:
+            stt_s = timing.get("stt_s")
+            nlp_s = timing.get("nlp_s")
+            stt_ms = timing.get("stt_ms")
+            nlp_ms = timing.get("nlp_ms")
+            if stt_s is None and stt_ms is not None:
+                stt_s = round(float(stt_ms) / 1000.0, 3)
+            if nlp_s is None and nlp_ms is not None:
+                nlp_s = round(float(nlp_ms) / 1000.0, 3)
+            if stt_ms is None and stt_s is not None:
+                stt_ms = int(round(float(stt_s) * 1000))
+            if nlp_ms is None and nlp_s is not None:
+                nlp_ms = int(round(float(nlp_s) * 1000))
+            return {
+                "stt_time_s": round(float(stt_s), 3) if stt_s is not None else None,
+                "nlp_time_s": round(float(nlp_s), 3) if nlp_s is not None else None,
+                "stt_time_ms": int(stt_ms) if stt_ms is not None else None,
+                "nlp_time_ms": int(nlp_ms) if nlp_ms is not None else None,
+            }
+
+        # Nếu mới qua bước STT (chưa có intent/llm_output) thì processing_time chính là thời gian STT
+        if not llm_data and not getattr(record, "intent", None) and getattr(record, "processing_time", None) is not None:
+            stt_ms = cls._normalize_processing_time_ms(record.processing_time)
+            stt_s = round(stt_ms / 1000.0, 3) if stt_ms is not None else None
+            return {
+                "stt_time_s": stt_s,
+                "nlp_time_s": None,
+                "stt_time_ms": stt_ms,
+                "nlp_time_ms": None,
+            }
+
+        return {
+            "stt_time_s": None,
+            "nlp_time_s": None,
+            "stt_time_ms": None,
+            "nlp_time_ms": None,
+        }
+
+    @classmethod
     def list_voice_records(
         cls,
         db: Session,
@@ -100,6 +142,7 @@ class AdminVoiceService:
 
             confidence_val = float(record.confidence) if record.confidence is not None else None
             processing_time_ms = cls._normalize_processing_time_ms(record.processing_time)
+            timing_info = cls.extract_pipeline_timing(record, llm_data)
 
             from app.ai.token_usage import summary as token_summary
             tok = token_summary(llm_data)
@@ -122,6 +165,7 @@ class AdminVoiceService:
                     transaction_id=record.transaction_id or (transaction.transaction_id if transaction else None),
                     audio_url=audio_url,
                     processing_time_ms=processing_time_ms,
+                    **timing_info,
                     input_tokens=tok["input_tokens"] if tok else None,
                     output_tokens=tok["output_tokens"] if tok else None,
                     total_tokens=tok["total_tokens"] if tok else None,
@@ -243,6 +287,7 @@ class AdminVoiceService:
 
         # 6. Processing
         processing_time_ms = cls._normalize_processing_time_ms(record.processing_time)
+        timing_info = cls.extract_pipeline_timing(record, llm_data)
         ai_meta = llm_data.get("_ai_metadata") if isinstance(llm_data.get("_ai_metadata"), dict) else {}
         provider = llm_data.get("provider") or ai_meta.get("llm", {}).get("provider") or ("Groq" if record.processing_time is not None else None)
         model = llm_data.get("model") or ai_meta.get("llm", {}).get("model") or ("whisper-large-v3-turbo" if record.audio_path else None)
@@ -256,6 +301,7 @@ class AdminVoiceService:
         processing_obj = AdminVoiceDetailProcessing(
             status=resolved_status,
             processing_time_ms=processing_time_ms,
+            **timing_info,
             provider=provider,
             model=model,
             model_version=model_ver,

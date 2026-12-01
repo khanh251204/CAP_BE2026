@@ -1,4 +1,5 @@
 import inspect
+from functools import lru_cache
 from typing import Any
 
 from app.ai.intents.mua_hang.handler import MuaHangHandler
@@ -37,6 +38,14 @@ HANDLERS = {
 }
 
 
+@lru_cache(maxsize=32)
+def _accepts_business_type(handle_fn: Any) -> bool:
+    try:
+        return "business_type" in inspect.signature(handle_fn).parameters
+    except (TypeError, ValueError):
+        return False
+
+
 class IntentRouter:
     """
     Router chỉ chịu trách nhiệm định tuyến intent -> handler.
@@ -64,14 +73,13 @@ class IntentRouter:
                 "message": f"Intent chưa được hỗ trợ: {intent}"
             }
 
-        sig = inspect.signature(handler.handle)
         kwargs = {
             "user_id": user_id,
             "entities": entities,
             "text": text,
             "intent": intent
         }
-        if "business_type" in sig.parameters:
+        if _accepts_business_type(handler.handle):
             kwargs["business_type"] = business_type
 
         return await handler.handle(**kwargs)

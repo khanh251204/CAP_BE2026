@@ -29,9 +29,9 @@ class VoiceActivityDetector:
         self,
         sample_rate: int = 16000,
         frame_duration_ms: int = 30,
-        vad_mode: int = 2,
+        vad_mode: int = 1,
         padding_duration_ms: int = 300,
-        min_speech_duration_ms: int = 300
+        min_speech_duration_ms: int = 120
     ):
         self.sample_rate = sample_rate
         self.frame_duration_ms = frame_duration_ms
@@ -39,7 +39,7 @@ class VoiceActivityDetector:
         self.vad_mode = vad_mode
         self.vad = webrtcvad.Vad(self.vad_mode)
         self.num_padding_frames = int(padding_duration_ms / self.frame_duration_ms)
-        self.min_speech_frames = int(min_speech_duration_ms / self.frame_duration_ms)
+        self.min_speech_frames = max(1, int(min_speech_duration_ms / self.frame_duration_ms))
 
     def process(self, input_wav_path: str, output_wav_path: Optional[str] = None) -> str:
         """
@@ -96,11 +96,13 @@ class VoiceActivityDetector:
             logger.info("VAD: Không phát hiện bất kỳ frame giọng nói nào.")
             raise NoSpeechError("Không phát hiện giọng nói.")
 
-        # Kiểm tra độ dài giọng nói tối thiểu
-        total_kept_duration_sec = (len(kept_frames) * self.frame_duration_ms) / 1000.0
-        if total_kept_duration_sec < 0.3:
-            logger.info(f"VAD: Tổng thời lượng giọng nói quá ngắn ({total_kept_duration_sec:.2f}s).")
+        # Kiểm tra độ dài giọng nói thực tế (tránh đếm nhầm cả 600ms padding vào độ dài tối thiểu)
+        if voiced_frames_count < self.min_speech_frames:
+            voiced_sec = (voiced_frames_count * self.frame_duration_ms) / 1000.0
+            logger.info(f"VAD: Thời lượng giọng nói thực tế quá ngắn ({voiced_sec:.2f}s, {voiced_frames_count} frames).")
             raise AudioTooShortError("Đoạn ghi âm quá ngắn.")
+
+        total_kept_duration_sec = (len(kept_frames) * self.frame_duration_ms) / 1000.0
 
         if output_wav_path is None:
             tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)

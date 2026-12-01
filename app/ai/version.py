@@ -23,13 +23,27 @@ def get_ai_metadata(llm_model: Optional[str] = None) -> Dict[str, Any]:
     """
     model = llm_model or LLM_MODEL
     model_version = LLM_MODEL_VERSION if model == LLM_MODEL else model.split("/")[-1]
+
+    stt_provider = STT_PROVIDER
+    stt_model = STT_MODEL
+    stt_version = STT_MODEL_VERSION
+    try:
+        from app.services.local_whisper_service import local_whisper_service
+
+        if local_whisper_service.is_available():
+            stt_provider = "LocalWhisper+GroqFallback"
+            stt_model = "whisper-large-v3-turbo-voicecash"
+            stt_version = "lora-v2-3regions"
+    except Exception:
+        pass
+
     return {
         "pipeline_version": AI_PIPELINE_VERSION,
         "prompt_version": PROMPT_VERSION,
         "stt": {
-            "provider": STT_PROVIDER,
-            "model": STT_MODEL,
-            "version": STT_MODEL_VERSION,
+            "provider": stt_provider,
+            "model": stt_model,
+            "version": stt_version,
         },
         "llm": {
             "provider": LLM_PROVIDER,

@@ -168,11 +168,6 @@ class SupplierDebtMixin:
                 raise HTTPException(status_code=404, detail=f"Tài khoản {account_id} không tồn tại hoặc đã bị vô hiệu hóa")
 
             current_balance = Decimal(str(account.balance)) if account.balance is not None else Decimal("0")
-            if current_balance < amount_dec:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Số dư tài khoản ({current_balance}) không đủ để thanh toán ({amount_dec})"
-                )
 
             intent_id = _get_intent_id(db, "tra_no_nha_cung_cap")
 

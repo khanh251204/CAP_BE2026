@@ -8,19 +8,20 @@ from app.models.transaction_model import Transaction
 from app.models.debt_model import Debt
 from app.models.debt_payment_model import DebtPayment
 from app.repositories.debt_repository import DebtRepository
-from app.services.debt.debt_helper import _get_intent_id
+from app.services.debt.debt_helper import _get_intent_id, _resolve_user_account
 
 
 class CustomerFifoMixin:
     @staticmethod
     def pay_customer_debts_fifo(
         customer_id: int,
-        account_id: int,
+        account_id: Optional[int],
         amount: float,
         payment_date: Optional[datetime],
         note: Optional[str],
         user_id: int,
         db: Session,
+        payment_method: Optional[str] = None,
     ) -> Dict[str, Any]:
         amount_dec = Decimal(str(amount))
         if amount_dec <= Decimal("0"):
@@ -60,16 +61,21 @@ class CustomerFifoMixin:
                     detail=f"Số tiền thanh toán ({amount_dec}) vượt quá tổng số nợ hiện có ({total_remaining})"
                 )
 
-            account = DebtRepository.get_account_by_id_and_user(account_id=account_id, user_id=user_id, db=db, for_update=True)
-            if not account or not account.is_active:
-                raise HTTPException(status_code=404, detail=f"Tài khoản {account_id} không tồn tại hoặc đã bị vô hiệu hóa")
+            account = _resolve_user_account(
+                db=db,
+                user_id=user_id,
+                account_id=account_id,
+                payment_method=payment_method,
+                for_update=True,
+            )
+            resolved_account_id = account.account_id
 
             intent_id = _get_intent_id(db, "thu_no_khach_hang")
 
             new_tx = Transaction(
                 user_id=user_id,
                 intent_id=intent_id,
-                account_id=account_id,
+                account_id=resolved_account_id,
                 customer_id=customer_id,
                 supplier_id=None,
                 total_amount=amount_dec,
@@ -99,7 +105,7 @@ class CustomerFifoMixin:
                 dp = DebtPayment(
                     debt_id=d.debt_id,
                     transaction_id=new_tx.transaction_id,
-                    account_id=account_id,
+                    account_id=resolved_account_id,
                     amount=applied,
                     payment_percentage=pct,
                     payment_date=payment_date,

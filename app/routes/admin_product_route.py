@@ -60,6 +60,10 @@ def list_products(
         None,
         description="Lọc theo trạng thái kinh doanh (true = Hoạt động, false = Ngừng kinh doanh)"
     ),
+    missing_price: Optional[bool] = Query(
+        None,
+        description="Lọc các sản phẩm chưa có giá bán (unit_price <= 0 hoặc NULL)"
+    ),
     sort_by: Optional[str] = Query(
         "created_at",
         description="Sắp xếp theo: created_at, product_name, unit_price, product_id, owner_name, user_name, store_name"
@@ -77,6 +81,7 @@ def list_products(
         search=search,
         product_type=product_type,
         is_active=is_active,
+        missing_price=missing_price,
         user_id=user_id,
         sort_by=sort_by or "created_at",
         sort_order=sort_order or "desc",

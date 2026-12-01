@@ -1955,10 +1955,19 @@ class TransactionService:
                                 # SERVICE: bỏ qua kiểm tra kho, không tạo OUT
                                 new_change = Decimal("0")
                             elif product_type == "FINISHED_GOOD":
-                                # PRODUCER + FINISHED_GOOD: được bán khi tồn = 0, không tạo xuất kho âm
-                                new_change = -qty if stock_excluding_tx >= qty else Decimal("0")
+                                from app.services.bom_service import BomService
+                                has_bom = bool(BomService(db).get_lines_by_finished(user_id, [pid]).get(pid))
+                                if has_bom:
+                                    new_change = -qty if stock_excluding_tx >= qty else Decimal("0")
+                                else:
+                                    if stock_excluding_tx < qty:
+                                        raise ValueError(
+                                            f"INSUFFICIENT_STOCK: Sản phẩm '{prod_name}' không đủ tồn kho "
+                                            f"(tồn {stock_excluding_tx}, cần {qty}) và chưa khai báo định mức nguyên liệu"
+                                        )
+                                    new_change = -qty
                             else:
-                                # RESELLER + RESALE: bắt buộc đủ tồn kho
+                                # RESELLER và PRODUCER: bắt buộc đủ tồn kho cho hàng bán lại
                                 if stock_excluding_tx < qty:
                                     raise ValueError(
                                         f"INSUFFICIENT_STOCK: Sản phẩm '{prod_name}' không đủ tồn kho "

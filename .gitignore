@@ -81,3 +81,13 @@ ocr_benchmark/
 
 # Cài đặt lưu lúc chạy (vd system log theo chức năng do admin chỉnh)
 runtime/
+
+# File / thư mục nén (.zip)
+*.zip
+*.zip/
+
+# Fine-tune / Fine-turn AI (notebooks, datasets, checkpoints)
+/fineturn*/
+/fineturn*
+/finetune*/
+/finetune*

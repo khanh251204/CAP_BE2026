@@ -34,6 +34,11 @@ class AdminVoiceProcessingSummary(BaseModel):
     success: int = Field(0, description="Số lượt thành công trong kỳ")
     failed: int = Field(0, description="Số lượt thất bại trong kỳ")
     pending_review: int = Field(0, description="Số lượt chờ duyệt/xử lý trong kỳ")
+    avg_stt_ms: Optional[float] = Field(None, description="Thời gian xử lý STT trung bình (ms)")
+    avg_nlp_ms: Optional[float] = Field(None, description="Thời gian xử lý NLP/LLM trung bình (ms)")
+    avg_total_ms: Optional[float] = Field(None, description="Tổng thời gian xử lý giao dịch trung bình STT + NLP (ms)")
+    stt_samples: int = Field(0, description="Số mẫu đo độ trễ STT")
+    nlp_samples: int = Field(0, description="Số mẫu đo độ trễ NLP/LLM")
 
 
 class AdminVoiceProcessingTrendItem(BaseModel):
@@ -60,8 +65,10 @@ class AdminActivityTrendItem(BaseModel):
 class AdminDatasetSummary(BaseModel):
     voice_records: int = Field(0, description="Tổng số bản ghi voice records")
     dataset_records: int = Field(0, description="Số bản ghi đạt chuẩn dataset (thành công, có transcript)")
-    corrections: int = Field(0, description="Số bản ghi có chỉnh sửa / feedback")
-    evaluation_records: Optional[int] = Field(None, description="Số bản ghi evaluation (nếu có)")
+    corrections: int = Field(0, description="Số bản ghi có chỉnh sửa / feedback từ người dùng")
+    evaluation_records: Optional[int] = Field(None, description="Số bản ghi evaluation / đã train")
+    trained_records: int = Field(0, description="Số mẫu đã chốt trạng thái TRAINED")
+    ready_for_train_records: int = Field(0, description="Số mẫu đang READY / EXPORTED chờ train")
 
 
 class AdminRecentActivityItem(BaseModel):

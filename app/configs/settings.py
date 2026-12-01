@@ -33,6 +33,52 @@ class Settings(BaseSettings):
     GROQ_API_KEY: Optional[str] = Field(None, description="Groq API Key for Whisper STT and LLM")
     GROQ_API_KEY_2: Optional[str] = Field(None, description="Groq API Key dự phòng, dùng khi GROQ_API_KEY lỗi")
     GEMINI_API_KEY: Optional[str] = Field(None, description="Google Gemini API Key")
+    ACTIVE_AI_MODEL: str = Field(
+        "qwen",
+        description="Model LLM đang kích hoạt: qwen | groq_120b | vllm:voicecash-4b | local:<model>"
+    )
+
+    # 3a. Remote GPU Server (vLLM 4B + LoRA/Merged Fine-tune)
+    VLLM_BASE_URL: str = Field(
+        "http://127.0.0.1:8000/v1",
+        description="Endpoint OpenAI-compatible của vLLM server (dùng 127.0.0.1:8000/v1 khi qua SSH Tunnel)"
+    )
+    VLLM_API_KEY: Optional[str] = Field(
+        None,
+        description="API Key xác thực với vLLM server (--api-key)"
+    )
+    VLLM_MODEL: str = Field(
+        "voicecash-4b",
+        description="Tên model mặc định trên vLLM server (khớp --served-model-name hoặc --lora-modules)"
+    )
+    VLLM_TIMEOUT: int = Field(
+        60,
+        description="Timeout (giây) khi gọi vLLM server"
+    )
+
+    # 3b. Local Fine-tuned Whisper STT (tắt mặc định để gọi thẳng Groq Whisper trên máy CPU; bật LOCAL_STT_ENABLED=true khi chạy server GPU/CT2)
+    LOCAL_STT_ENABLED: bool = Field(
+        False,
+        description="Bật Local Fine-tuned Whisper STT (3 miền) ưu tiên trước Groq Whisper API"
+    )
+    LOCAL_STT_BASE_MODEL: str = Field(
+        "openai/whisper-large-v3-turbo",
+        description="Base model HuggingFace khi chạy trực tiếp từ LoRA adapter"
+    )
+    LOCAL_STT_MODEL_PATH: Optional[str] = Field(
+        None,
+        description="Đường dẫn thư mục model đã merge hoặc CTranslate2 (ưu tiên nếu có)"
+    )
+    LOCAL_STT_ADAPTER_PATH: Optional[str] = Field(
+        None,
+        description="Đường dẫn thư mục LoRA adapter (mặc định: finetune_whisper_turbo/whisper_turbo_voicecash_lora_v2)"
+    )
+    LOCAL_STT_DEVICE: str = Field("auto", description="Device chạy Local STT: auto | cuda | cpu")
+    LOCAL_STT_COMPUTE_TYPE: str = Field("auto", description="Compute type CT2: auto | float16 | int8 | float32")
+    LOCAL_STT_FALLBACK_GROQ: bool = Field(
+        True,
+        description="Tự động fallback sang Groq Whisper API nếu Local STT gặp lỗi"
+    )
 
     # 4. JWT & Auth Configuration
     JWT_SECRET_KEY: str = Field(..., description="Secret key for signing JWT tokens")

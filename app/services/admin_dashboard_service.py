@@ -100,11 +100,95 @@ class AdminDashboardService:
             voice_p_query = voice_p_query.filter(VoiceRecord.user_id == user_id)
 
         voice_p_res = voice_p_query.first()
+
+        # Tính thời gian xử lý trung bình STT + NLP (ms) trong kỳ lọc
+        stt_latencies_ms: List[float] = []
+        nlp_latencies_ms: List[float] = []
+
+        vr_lat_q = db.query(VoiceRecord.processing_time, VoiceRecord.llm_output).filter(
+            VoiceRecord.created_at >= start_dt,
+            VoiceRecord.created_at <= end_dt,
+        )
+        if user_id is not None:
+            vr_lat_q = vr_lat_q.filter(VoiceRecord.user_id == user_id)
+
+        for p_time, llm_out in vr_lat_q.all():
+            if p_time is not None and float(p_time) > 0:
+                val = float(p_time)
+                # VoiceRecord.processing_time lưu theo giây (VD: 1.25s); nếu > 100 thì coi là đã ở ms
+                stt_latencies_ms.append(val * 1000.0 if val <= 100.0 else val)
+
+            # Trích latency_ms từ llm_output.token_usage.calls nếu có
+            llm_dict = llm_out if isinstance(llm_out, dict) else None
+            if llm_dict is None and isinstance(llm_out, str):
+                try:
+                    import json as _json
+                    parsed = _json.loads(llm_out)
+                    if isinstance(parsed, dict):
+                        llm_dict = parsed
+                except Exception:
+                    llm_dict = None
+            if isinstance(llm_dict, dict):
+                tu = llm_dict.get("token_usage")
+                if not isinstance(tu, dict):
+                    analysis_obj = llm_dict.get("analysis")
+                    if isinstance(analysis_obj, dict):
+                        tu = analysis_obj.get("token_usage")
+                if isinstance(tu, dict) and isinstance(tu.get("calls"), list):
+                    call_sum = sum(
+                        float(c["latency_ms"])
+                        for c in tu["calls"]
+                        if isinstance(c, dict) and c.get("latency_ms") is not None and float(c["latency_ms"]) > 0
+                    )
+                    if call_sum > 0:
+                        nlp_latencies_ms.append(call_sum)
+
+        # Bổ sung từ bảng SystemLog (step=LLM / step=STT) nếu có (bao phủ cả lệnh text & voice)
+        try:
+            from app.models.system_log_model import SystemLog
+            if not nlp_latencies_ms:
+                llm_log_q = db.query(SystemLog.duration_ms).filter(
+                    SystemLog.step == "LLM",
+                    SystemLog.duration_ms.isnot(None),
+                    SystemLog.duration_ms > 0,
+                    SystemLog.created_at >= start_dt,
+                    SystemLog.created_at <= end_dt,
+                )
+                if user_id is not None:
+                    llm_log_q = llm_log_q.filter(SystemLog.user_id == user_id)
+                nlp_latencies_ms = [float(r[0]) for r in llm_log_q.all() if r[0] is not None]
+
+            if not stt_latencies_ms:
+                stt_log_q = db.query(SystemLog.duration_ms).filter(
+                    SystemLog.step == "STT",
+                    SystemLog.duration_ms.isnot(None),
+                    SystemLog.duration_ms > 0,
+                    SystemLog.created_at >= start_dt,
+                    SystemLog.created_at <= end_dt,
+                )
+                if user_id is not None:
+                    stt_log_q = stt_log_q.filter(SystemLog.user_id == user_id)
+                stt_latencies_ms = [float(r[0]) for r in stt_log_q.all() if r[0] is not None]
+        except Exception:
+            pass
+
+        avg_stt_ms = round(sum(stt_latencies_ms) / len(stt_latencies_ms), 1) if stt_latencies_ms else None
+        avg_nlp_ms = round(sum(nlp_latencies_ms) / len(nlp_latencies_ms), 1) if nlp_latencies_ms else None
+        if avg_stt_ms is not None and avg_nlp_ms is not None:
+            avg_total_ms = round(avg_stt_ms + avg_nlp_ms, 1)
+        else:
+            avg_total_ms = avg_stt_ms if avg_stt_ms is not None else avg_nlp_ms
+
         voice_processing_summary = {
             "total": int(voice_p_res.total or 0) if voice_p_res else 0,
             "success": int(voice_p_res.success or 0) if voice_p_res else 0,
             "failed": int(voice_p_res.failed or 0) if voice_p_res else 0,
             "pending_review": int(voice_p_res.pending_review or 0) if voice_p_res else 0,
+            "avg_stt_ms": avg_stt_ms,
+            "avg_nlp_ms": avg_nlp_ms,
+            "avg_total_ms": avg_total_ms,
+            "stt_samples": len(stt_latencies_ms),
+            "nlp_samples": len(nlp_latencies_ms),
         }
 
         # Voice processing trend (Group by ngày)
@@ -194,15 +278,33 @@ class AdminDashboardService:
             VoiceRecord.transcript.isnot(None),
             func.upper(VoiceRecord.status) == "SUCCESS"
         ).scalar() or 0
-        corrections = db.query(func.count(VoiceRecord.voice_id)).filter(
-            VoiceRecord.transaction_id.isnot(None)
-        ).scalar() or 0
+
+        # Đếm đúng các bản ghi có hiệu chỉnh từ bảng UserCorrection (không đếm nhầm mọi giao dịch)
+        try:
+            from app.models.user_correction_model import UserCorrection
+            corrections = db.query(func.count(func.distinct(UserCorrection.voice_record_id))).scalar() or 0
+        except Exception:
+            corrections = 0
+
+        # Đọc tiến độ huấn luyện thực tế từ Data Lake training_registry.json
+        from app.services.data_lake_service import DataLakeService
+        registry = DataLakeService.load_training_registry()
+        trained_count = 0
+        ready_count = 0
+        for entry in registry.values():
+            st = str((entry or {}).get("training_status") or "").upper()
+            if st == "TRAINED":
+                trained_count += 1
+            elif st in ("READY", "EXPORTED"):
+                ready_count += 1
 
         dataset_summary = {
             "voice_records": int(total_vr),
             "dataset_records": int(ds_records),
             "corrections": int(corrections),
-            "evaluation_records": None,  # Hệ thống hiện chưa có bảng evaluation trong DB
+            "evaluation_records": int(trained_count),
+            "trained_records": int(trained_count),
+            "ready_for_train_records": int(ready_count),
         }
 
         # ========================================
@@ -236,7 +338,12 @@ class AdminDashboardService:
             db_status = "unhealthy"
 
         ai_status = "healthy"
-        if not (os.getenv("GROQ_API_KEY") or os.getenv("GEMINI_API_KEY")):
+        if not (
+            os.getenv("GROQ_API_KEY")
+            or os.getenv("GEMINI_API_KEY")
+            or os.getenv("VLLM_BASE_URL")
+            or os.getenv("LOCAL_LLM_URL")
+        ):
             ai_status = "degraded"
 
         system_health = {

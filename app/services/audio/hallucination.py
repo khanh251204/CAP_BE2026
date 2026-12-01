@@ -33,6 +33,8 @@ WHISPER_HALLUCINATION_PATTERNS = [
 ]
 
 COMPILED_PATTERNS = [re.compile(p, re.IGNORECASE) for p in WHISPER_HALLUCINATION_PATTERNS]
+# Phát hiện lỗi lặp vô hạn của Whisper (cùng 1 từ/cụm ngắn lặp >= 4 lần liên tiếp)
+_REPETITION_LOOP_RE = re.compile(r"\b(\w+(?:\s+\w+){0,2})(?:\s+\1){3,}\b", re.IGNORECASE)
 
 
 def is_speech_hallucination(text: Optional[str]) -> bool:
@@ -40,6 +42,7 @@ def is_speech_hallucination(text: Optional[str]) -> bool:
     Kiểm tra xem chuỗi văn bản nhận diện được từ STT có phải là:
     1. Chuỗi rỗng hoặc chỉ chứa khoảng trắng, dấu câu.
     2. Ảo giác kinh điển của Whisper (ví dụ: 'Hãy subcribe cho kênh GHiền mì gõ').
+    3. Lỗi lặp từ liên tiếp (repetition loop) hoặc không chứa ký tự chữ/số.
     """
     if not text:
         return True
@@ -52,11 +55,14 @@ def is_speech_hallucination(text: Optional[str]) -> bool:
     clean_no_punct = re.sub(r"[.,?!:;…\-~\"'()\[\]{}]+", " ", clean).strip()
     clean_no_punct = re.sub(r"\s+", " ", clean_no_punct)
 
-    # Nếu độ dài quá ngắn không thể cấu thành câu giao dịch
-    if len(clean_no_punct) < 2:
+    # Nếu độ dài quá ngắn không thể cấu thành câu giao dịch hoặc không có chữ/số
+    if len(clean_no_punct) < 2 or not re.search(r"[\wÀ-ỹ]", clean_no_punct):
         return True
 
     clean_lower = clean_no_punct.lower()
+
+    if _REPETITION_LOOP_RE.search(clean_lower):
+        return True
 
     for pattern in COMPILED_PATTERNS:
         if pattern.search(clean_lower):

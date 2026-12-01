@@ -56,6 +56,17 @@ class AudioDecoder:
         if file_size == 0:
             raise AudioInvalidError("File âm thanh rỗng.")
 
+        # Fast-skip FFmpeg nếu file đầu vào đã là WAV 16kHz Mono 16-bit PCM hợp lệ
+        if input_path.lower().endswith(".wav") and self._is_standard_wav(input_path):
+            duration = self._get_wav_duration(input_path)
+            if duration < MIN_DURATION_SECONDS:
+                raise AudioTooShortError("Đoạn ghi âm quá ngắn.")
+            if duration > MAX_DURATION_SECONDS:
+                raise AudioInvalidError(f"Đoạn ghi âm quá dài ({duration:.1f}s), tối đa cho phép là {MAX_DURATION_SECONDS}s.")
+            shutil.copyfile(input_path, output_path)
+            logger.info(f"WAV đầu vào đã đạt chuẩn 16kHz Mono s16 (skip FFmpeg): duration={duration:.2f}s")
+            return output_path
+
         # Xây dựng lệnh FFmpeg
         cmd = [
             self.ffmpeg_cmd,
@@ -94,6 +105,20 @@ class AudioDecoder:
 
         logger.info(f"Đã giải mã audio thành công: duration={duration:.2f}s, size={os.path.getsize(output_path)} bytes")
         return output_path
+
+    @staticmethod
+    def _is_standard_wav(wav_path: str) -> bool:
+        """Kiểm tra nhanh xem file WAV đã là 16kHz, Mono, 16-bit PCM chưa."""
+        try:
+            with wave.open(wav_path, "rb") as wf:
+                return (
+                    wf.getnchannels() == 1
+                    and wf.getsampwidth() == 2
+                    and wf.getframerate() == 16000
+                    and wf.getcomptype() == "NONE"
+                )
+        except Exception:
+            return False
 
     @staticmethod
     def _get_wav_duration(wav_path: str) -> float:

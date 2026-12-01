@@ -62,9 +62,10 @@ def create_voice_record(
 def link_voice_record_to_transaction(
     db: Session,
     voice_id: int,
-    transaction_id: int,
+    transaction_id: Optional[int],
     user_id: Optional[int] = None,
-    status: str = "SUCCESS"
+    status: str = "SUCCESS",
+    final_intent: Optional[str] = None,
 ) -> bool:
     """
     Liên kết VoiceRecord với Transaction sau khi người dùng bấm xác nhận đồng ý giao dịch.
@@ -78,14 +79,17 @@ def link_voice_record_to_transaction(
     if not record:
         return False
 
-    record.transaction_id = transaction_id
+    if transaction_id is not None:
+        record.transaction_id = transaction_id
     record.status = status
+    if final_intent and not record.intent:
+        record.intent = final_intent
     if user_id is not None and not record.user_id:
         record.user_id = user_id
 
     # Đảm bảo Transaction có input_method = 'VOICE' vì giao dịch phát sinh từ voice record
     from app.models.transaction_model import Transaction
-    tx = db.query(Transaction).filter(Transaction.transaction_id == transaction_id).first()
+    tx = db.query(Transaction).filter(Transaction.transaction_id == transaction_id).first() if transaction_id else None
     if tx and tx.input_method != "VOICE":
         tx.input_method = "VOICE"
 

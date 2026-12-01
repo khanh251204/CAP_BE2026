@@ -1,11 +1,14 @@
 import os
+import json
 import time
 import logging
 import asyncio
 import tempfile
 from typing import Literal, Optional
 
-from fastapi import APIRouter, UploadFile, File, HTTPException, Query, status, Depends
+import numpy as np
+import webrtcvad
+from fastapi import APIRouter, BackgroundTasks, UploadFile, File, HTTPException, Query, WebSocket, WebSocketDisconnect, status, Depends
 # pyrefly: ignore [missing-import]
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
@@ -21,9 +24,10 @@ from app.services.audio import (
     SpeakerNotVerifiedError,
     ALLOWED_EXTENSIONS
 )
-from app.services.groq_service import groq_service
 from app.services.gemini_service import gemini_service
+from app.services.local_whisper_service import local_whisper_service
 from app.services.system_log_service import log_event
+from app.services.websocket_manager import authenticate_websocket
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +42,8 @@ async def _run_stt_pipeline(
     transcribe_func,
     service_name: str,
     user_id: Optional[int] = None,
-    db: Optional[Session] = None
+    db: Optional[Session] = None,
+    background_tasks: Optional[BackgroundTasks] = None,
 ):
     """
     Quy trình tiền xử lý và chuyển giọng nói thành văn bản dùng chung:
@@ -95,11 +100,12 @@ async def _run_stt_pipeline(
     processed_wav_path: Optional[str] = None
 
     try:
-        # 3. Chạy qua Audio Preprocessing Pipeline (Decode -> Denoise -> VAD -> Speaker Verification)
+        # 3. Chạy qua Audio Preprocessing Pipeline (Adaptive: Fast Path / Recovery Path + Optional SV)
         preprocess_start = time.time()
         processed_wav_path = await asyncio.to_thread(
             pipeline.process,
-            original_temp_path
+            original_temp_path,
+            user_id,
         )
         preprocess_time = time.time() - preprocess_start
         logger.info(f"Audio preprocessing completed in {preprocess_time:.3f}s")
@@ -114,26 +120,33 @@ async def _run_stt_pipeline(
         total_time = time.time() - start_time
         logger.info(f"{service_name} transcription completed in {stt_latency:.3f}s. Total pipeline time: {total_time:.3f}s")
 
-        # 5. Phân tích LLM trích xuất Intent và Thực thể
+        # Nếu STT trả về rỗng (do hallucination filter hoặc không nhận dạng được giọng nói) -> báo NO_SPEECH nhất quán
+        if not transcribed_text or not transcribed_text.strip():
+            logger.info(f"{service_name}: Transcript rỗng sau khi lọc hallucination.")
+            log_event(
+                level="WARNING",
+                step="STT",
+                message=f"{service_name}: Không nhận dạng được giọng nói (transcript rỗng)",
+                detail={"service": service_name, "code": "NO_SPEECH"},
+                user_id=user_id,
+                status_code=200,
+                api_path="/api/v1/speech/transcriptions"
+            )
+            return JSONResponse(
+                status_code=status.HTTP_200_OK,
+                content={
+                    "success": False,
+                    "code": "NO_SPEECH",
+                    "message": "Không phát hiện giọng nói."
+                }
+            )
+
+        # Không gọi LLM phân tích ở bước STT để tránh Double LLM Call
+        # (việc phân tích Intent/Entity được thực hiện 1 lần duy nhất tại /api/v1/agent/messages).
         llm_output: Optional[dict] = None
         extracted_intent: Optional[str] = None
-        if transcribed_text:
-            try:
-                llm_output = await asyncio.to_thread(groq_service.analyze_transaction, transcribed_text)
-                if isinstance(llm_output, dict):
-                    extracted_intent = llm_output.get("intent")
-            except Exception as le:
-                logger.warning(f"Lỗi khi phân tích LLM cho transcript: {le}")
-
-        # 6. Upload Cloudinary và tạo Voice_Record trong cơ sở dữ liệu (theo erd_new.md, trừ confidence)
         audio_url: Optional[str] = None
         voice_id: Optional[int] = None
-        try:
-            from app.services.cloudinary_service import upload_voice_audio
-            c_res = await asyncio.to_thread(upload_voice_audio, content, filename)
-            audio_url = c_res.get("secure_url") or c_res.get("url")
-        except Exception as ce:
-            logger.warning(f"Lỗi khi upload Cloudinary cho STT: {ce}")
 
         if db is not None:
             try:
@@ -142,7 +155,7 @@ async def _run_stt_pipeline(
                 record = create_voice_record(
                     db=db,
                     user_id=user_id,
-                    audio_url=audio_url,
+                    audio_url=None,
                     transcript=transcribed_text,
                     intent=extracted_intent,
                     llm_output=llm_output,
@@ -153,6 +166,28 @@ async def _run_stt_pipeline(
                 voice_id = record.voice_id
             except Exception as dbe:
                 logger.warning(f"Lỗi khi lưu Voice_Record: {dbe}")
+
+        # 5. Đẩy upload Cloudinary sang background task để không chặn response STT
+        def _bg_upload_audio(audio_bytes: bytes, orig_name: str, v_id: Optional[int]):
+            try:
+                from app.services.cloudinary_service import upload_voice_audio
+                c_res = upload_voice_audio(audio_bytes, orig_name)
+                uploaded_url = c_res.get("secure_url") or c_res.get("url")
+                if uploaded_url and v_id is not None:
+                    from app.configs.database import SessionLocal
+                    from app.models.voice_record_model import VoiceRecord
+                    with SessionLocal() as bg_db:
+                        rec = bg_db.query(VoiceRecord).filter(VoiceRecord.voice_id == v_id).first()
+                        if rec:
+                            rec.audio_path = uploaded_url
+                            bg_db.commit()
+            except Exception as ce:
+                logger.warning(f"Lỗi khi upload Cloudinary nền cho STT: {ce}")
+
+        if background_tasks is not None:
+            background_tasks.add_task(_bg_upload_audio, content, filename, voice_id)
+        else:
+            asyncio.create_task(asyncio.to_thread(_bg_upload_audio, content, filename, voice_id))
 
         return {
             "success": True,
@@ -280,23 +315,253 @@ async def _run_stt_pipeline(
 
 
 STT_PROVIDERS = {
-    "groq": (groq_service, "Groq Whisper"),
+    "groq": (local_whisper_service, "Local Zipformer STT"),  # Alias giữ tương thích cho FE
+    "local_whisper": (local_whisper_service, "Local Zipformer STT"),
+    "zipformer": (local_whisper_service, "Local Zipformer STT"),
     "gemini": (gemini_service, "Gemini"),
 }
 
 
 @router.post("/speech/transcriptions", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permission("voice:use"))])
 async def create_transcription(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
-    provider: Literal["groq", "gemini"] = Query("groq", description="Dịch vụ STT: groq (mặc định) hoặc gemini"),
+    provider: Literal["groq", "local_whisper", "zipformer", "gemini"] = Query(
+        "local_whisper",
+        description="Dịch vụ STT: local_whisper / zipformer (mặc định, alias 'groq' cũng trỏ về Local Zipformer), hoặc gemini",
+    ),
     user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db)
 ):
     """
     Tạo bản chép lời (transcription) từ file âm thanh (.m4a, .wav, .mp3, .webm, .aac, .ogg).
-    Chạy qua Audio Preprocessing Pipeline (FFmpeg Decode -> Denoise -> VAD -> Optional SV)
-    trước khi gửi sang dịch vụ STT, tự động upload Cloudinary và lưu Voice_Record.
+    Chạy qua Audio Preprocessing Pipeline (Adaptive Decode -> Quality Check -> Denoise/VAD -> Optional SV)
+    trước khi gửi sang dịch vụ STT, tự động upload Cloudinary nền và lưu Voice_Record.
     Bắt buộc đăng nhập.
     """
     service, label = STT_PROVIDERS[provider]
-    return await _run_stt_pipeline(file, service.transcribe, label, user_id=user_id, db=db)
+    return await _run_stt_pipeline(
+        file,
+        service.transcribe,
+        label,
+        user_id=user_id,
+        db=db,
+        background_tasks=background_tasks,
+    )
+
+
+@router.post("/speech/transcriptions/partial", dependencies=[Depends(require_permission("voice:use"))])
+async def create_partial_transcription(file: UploadFile = File(...)):
+    """
+    Nhận diện tạm thời (real-time preview) khi người dùng đang nói trên Mobile (iOS/Android).
+    Giải mã trực tiếp trong RAM qua FFmpeg -> Zipformer, không lưu DB hay Cloudinary.
+    """
+    content = await file.read()
+    if not content or len(content) > 10 * 1024 * 1024:
+        return {"success": False, "text": ""}
+
+    ffmpeg_cmd = getattr(getattr(pipeline, "decoder", None), "ffmpeg_cmd", None) or "ffmpeg"
+
+    def _decode_and_transcribe() -> str:
+        import subprocess
+        proc = subprocess.run(
+            [ffmpeg_cmd, "-loglevel", "error", "-i", "pipe:0", "-ar", "16000", "-ac", "1", "-f", "s16le", "pipe:1"],
+            input=content,
+            capture_output=True,
+            timeout=5,
+        )
+        if not proc.stdout or len(proc.stdout) < 3200:
+            return ""
+        audio_np = np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+        return local_whisper_service.transcribe_pcm_16k(audio_np, allow_when_disabled=True)
+
+    try:
+        text = await asyncio.to_thread(_decode_and_transcribe)
+        return {"success": True, "text": (text or "").strip()}
+    except Exception as e:
+        logger.debug(f"Partial STT skipped: {e}")
+        return {"success": False, "text": ""}
+
+
+@router.websocket("/speech/ws/transcriptions")
+async def live_transcription_ws(
+    websocket: WebSocket,
+    token: Optional[str] = Query(None),
+    access_token: Optional[str] = Query(None),
+    vad_silence_ms: int = Query(800, ge=300, le=3000, description="Khoảng lặng (ms) để tự chốt câu"),
+    partial_interval_ms: int = Query(500, ge=250, le=2000, description="Chu kỳ cập nhật chữ tạm (ms)"),
+):
+    """
+    Kênh WebSocket Live STT (Pseudo-Streaming bằng Zipformer-Vi INT8 CPU ~70-150ms/lần):
+    - Client gửi binary frame PCM 16-bit mono 16kHz liên tục từ micro.
+    - Server tự chạy WebRTC VAD + decode định kỳ mỗi `partial_interval_ms` để trả `PARTIAL`.
+    - Khi im lặng quá `vad_silence_ms` (hoặc nhận `{"action": "stop"}`), server chốt `FINAL` và reset buffer.
+    """
+    auth_token = token or access_token
+    if not auth_token:
+        auth_header = websocket.headers.get("authorization")
+        if auth_header and auth_header.startswith("Bearer "):
+            auth_token = auth_header[7:]
+
+    if not auth_token:
+        await websocket.accept()
+        await websocket.send_text(json.dumps({"event": "ERROR", "message": "Thiếu token xác thực"}, ensure_ascii=False))
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
+    try:
+        user_id = authenticate_websocket(auth_token)
+    except Exception as exc:
+        await websocket.accept()
+        await websocket.send_text(json.dumps({"event": "ERROR", "message": f"Xác thực thất bại: {exc}"}, ensure_ascii=False))
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
+    await websocket.accept()
+    info = local_whisper_service.get_active_info()
+    await websocket.send_text(
+        json.dumps(
+            {
+                "event": "CONNECTED",
+                "data": {
+                    "user_id": user_id,
+                    "sample_rate": 16000,
+                    "format": "pcm_s16le_mono",
+                    "engine": info["mode"],
+                },
+            },
+            ensure_ascii=False,
+        )
+    )
+
+    SAMPLE_RATE = 16000
+    BYTES_PER_SAMPLE = 2
+    FRAME_MS = 20
+    FRAME_BYTES = int(SAMPLE_RATE * FRAME_MS / 1000) * BYTES_PER_SAMPLE  # 640 bytes / 20ms
+    MAX_UTTERANCE_BYTES = SAMPLE_RATE * BYTES_PER_SAMPLE * 30  # tối đa 30s/câu
+
+    vad = webrtcvad.Vad(2)
+    pcm_buffer = bytearray()
+    vad_tail = bytearray()
+    speech_started = False
+    silence_ms = 0
+    last_partial_text = ""
+    last_decode_ts = time.perf_counter()
+
+    async def _decode_and_send(event_name: str, reason: Optional[str] = None) -> None:
+        nonlocal last_partial_text
+        if len(pcm_buffer) < SAMPLE_RATE * BYTES_PER_SAMPLE * 0.25:
+            if event_name == "FINAL":
+                await websocket.send_text(
+                    json.dumps({"event": "FINAL", "text": "", "duration_sec": 0.0, "reason": reason or "too_short"}, ensure_ascii=False)
+                )
+            return
+
+        audio_np = np.frombuffer(bytes(pcm_buffer), dtype=np.int16).astype(np.float32) / 32768.0
+        dur_sec = round(len(audio_np) / SAMPLE_RATE, 2)
+        t0 = time.perf_counter()
+        text = await asyncio.to_thread(
+            local_whisper_service.transcribe_pcm_16k, audio_np, True
+        )
+        lat_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+
+        if event_name == "PARTIAL":
+            if text and text != last_partial_text:
+                last_partial_text = text
+                await websocket.send_text(
+                    json.dumps(
+                        {"event": "PARTIAL", "text": text, "latency_ms": lat_ms, "duration_sec": dur_sec},
+                        ensure_ascii=False,
+                    )
+                )
+        else:
+            await websocket.send_text(
+                json.dumps(
+                    {
+                        "event": "FINAL",
+                        "text": text,
+                        "latency_ms": lat_ms,
+                        "duration_sec": dur_sec,
+                        "reason": reason or "manual_stop",
+                    },
+                    ensure_ascii=False,
+                )
+            )
+
+    def _reset_utterance() -> None:
+        nonlocal speech_started, silence_ms, last_partial_text, last_decode_ts
+        pcm_buffer.clear()
+        vad_tail.clear()
+        speech_started = False
+        silence_ms = 0
+        last_partial_text = ""
+        last_decode_ts = time.perf_counter()
+
+    try:
+        while True:
+            msg = await websocket.receive()
+            if msg.get("type") == "websocket.disconnect":
+                break
+
+            if msg.get("bytes") is not None:
+                chunk = msg["bytes"]
+                if not chunk:
+                    continue
+
+                pcm_buffer.extend(chunk)
+                vad_tail.extend(chunk)
+
+                # Quét VAD theo từng frame 20ms
+                while len(vad_tail) >= FRAME_BYTES:
+                    frame = bytes(vad_tail[:FRAME_BYTES])
+                    del vad_tail[:FRAME_BYTES]
+                    is_speech = vad.is_speech(frame, SAMPLE_RATE)
+                    if is_speech:
+                        speech_started = True
+                        silence_ms = 0
+                    elif speech_started:
+                        silence_ms += FRAME_MS
+
+                # Tự chốt câu nếu quá 30s hoặc đã im lặng đủ vad_silence_ms sau khi nói
+                if len(pcm_buffer) >= MAX_UTTERANCE_BYTES:
+                    await _decode_and_send("FINAL", reason="max_duration")
+                    _reset_utterance()
+                    continue
+
+                if speech_started and silence_ms >= vad_silence_ms:
+                    await _decode_and_send("FINAL", reason="vad_silence")
+                    _reset_utterance()
+                    continue
+
+                now = time.perf_counter()
+                if speech_started and (now - last_decode_ts) * 1000.0 >= partial_interval_ms:
+                    last_decode_ts = now
+                    await _decode_and_send("PARTIAL")
+
+            elif msg.get("text") is not None:
+                raw = msg["text"].strip()
+                if not raw:
+                    continue
+                try:
+                    payload = json.loads(raw)
+                    action = str(payload.get("action", "")).lower()
+                except Exception:
+                    action = raw.lower()
+
+                if action in ("ping", "heartbeat"):
+                    await websocket.send_text(json.dumps({"event": "pong"}))
+                elif action == "reset":
+                    _reset_utterance()
+                    await websocket.send_text(json.dumps({"event": "RESET"}))
+                elif action in ("stop", "end", "finalize"):
+                    await _decode_and_send("FINAL", reason="client_stop")
+                    _reset_utterance()
+
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:
+        logger.error(f"Lỗi WebSocket Live STT: {exc}", exc_info=True)
+        try:
+            await websocket.send_text(json.dumps({"event": "ERROR", "message": str(exc)}, ensure_ascii=False))
+        except Exception:
+            pass

@@ -23,6 +23,8 @@ class AdminUserBrief(BaseModel):
     phone_number: Optional[str] = None
     business_type: Optional[str] = None
     store_name: Optional[str] = None
+    region: Optional[str] = None
+    region_group: Optional[str] = None
     role: Optional[str] = None
 
 
