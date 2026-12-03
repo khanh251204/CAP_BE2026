@@ -83,12 +83,6 @@ PERMISSIONS: List[Dict[str, str]] = [
     {"code": "admin_dataset:export", "module": "ADMIN_DATASET", "description": "Xuất dataset huấn luyện AI"},
     {"code": "admin_dataset:manage", "module": "ADMIN_DATASET", "description": "Đưa bản ghi giọng nói vào Data Lake"},
 
-    {"code": "admin_notification:read", "module": "ADMIN_NOTIFICATION", "description": "Xem thông báo và thống kê thông báo"},
-    {"code": "admin_notification:manage", "module": "ADMIN_NOTIFICATION", "description": "Gửi, sửa, xóa, dọn dẹp thông báo"},
-
-    {"code": "admin_closing:read", "module": "ADMIN_CLOSING", "description": "Xem chốt sổ, email báo cáo và cấu hình chốt sổ của mọi người dùng"},
-    {"code": "admin_closing:manage", "module": "ADMIN_CLOSING", "description": "Mở lại / chốt lại kỳ, gửi lại email, sửa cấu hình chốt sổ của người dùng"},
-
     {"code": "system:log_read", "module": "SYSTEM", "description": "Xem nhật ký hệ thống và audit log"},
     {"code": "system:setting_manage", "module": "SYSTEM", "description": "Sửa cài đặt ghi system log theo chức năng"},
     {"code": "rbac:read", "module": "SYSTEM", "description": "Xem vai trò và ma trận phân quyền"},
@@ -125,7 +119,7 @@ DEFAULT_ROLE_PERMISSIONS: Dict[str, List[str]] = {
 # Role dùng khi tài khoản chưa được gán role (dữ liệu cũ trước khi có RBAC).
 FALLBACK_ROLE = "OWNER"
 
-# Quyền cần có để xác nhận từng intent của AI Agent (POST /agent/pending-action/confirmation).
+# Quyền cần có để xác nhận từng intent của AI Agent (Capstone 1: đúng 7 intent cốt lõi + alias).
 INTENT_PERMISSIONS: Dict[str, str] = {
     "ban_hang": "transaction:create",
     "mua_hang": "transaction:purchase",
@@ -137,17 +131,9 @@ INTENT_PERMISSIONS: Dict[str, str] = {
     "thu_no_khach_hang": "debt:manage",
     "thu_no_khach": "debt:manage",
     "ghi_no_nha_cung_cap": "debt:manage",
+    "ghi_no_ncc": "debt:manage",
     "ncc_ghi_no": "debt:manage",
     "tra_no_nha_cung_cap": "debt:manage",
+    "thu_no_nha_cung_cap": "debt:manage",
     "tra_no_ncc": "debt:manage",
-    "them_san_pham": "product:create",
-    "sua_san_pham": "product:update",
-    "xoa_san_pham": "product:delete",
-    "nhap_kho": "inventory:manage",
-    "xuat_kho": "inventory:manage",
-    "hang_hong": "inventory:manage",
-    "kiem_kho": "inventory:read",
-    "tim_san_pham": "product:read",
-    "xem_san_pham": "product:read",
-    "bao_cao": "report:read",
 }

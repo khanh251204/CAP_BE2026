@@ -234,6 +234,31 @@ class AdminUserService:
             ],
         )
 
+    @staticmethod
+    def _audit_status_change(admin_id: int, user: User, locked: bool) -> None:
+        """
+        Khóa / mở khóa tài khoản luôn có dấu vết ở System Logs (bước Quản trị), kể cả khi nhóm API quản trị
+        đang tắt ghi log. Nếu request đã được middleware ghi thì không ghi thêm để tránh trùng.
+        """
+        from app.configs import system_log_settings
+        from app.middlewares.system_log_middleware import get_current_request_id
+        from app.services.system_log_service import _persist_log_entry
+
+        if system_log_settings.should_log("admin_user", "INFO"):
+            return
+        action = "Khóa" if locked else "Mở khóa"
+        _persist_log_entry({
+            "level": "INFO",
+            "step": "ADMIN",
+            "api_path": f"/api/v1/admin/users/{user.user_id}",
+            "http_method": "PATCH",
+            "status_code": 200,
+            "message": f"{action} tài khoản người dùng #{user.user_id} thành công",
+            "detail": {"action": "LOCK" if locked else "UNLOCK", "target_user_id": user.user_id},
+            "request_id": get_current_request_id(),
+            "user_id": admin_id,
+        })
+
     @classmethod
     def update_user_status(
         cls,
@@ -284,6 +309,7 @@ class AdminUserService:
             db.refresh(user)
             # Trạng thái khóa được kiểm tra ở mỗi request -> xóa cache để có hiệu lực ngay
             PermissionService.clear_cache(user.user_id)
+            cls._audit_status_change(current_admin_id, user, locked=True)
 
             return AdminUserStatusUpdateResponse(
                 success=True,
@@ -307,6 +333,7 @@ class AdminUserService:
             db.refresh(user)
             # Trạng thái khóa được kiểm tra ở mỗi request -> xóa cache để có hiệu lực ngay
             PermissionService.clear_cache(user.user_id)
+            cls._audit_status_change(current_admin_id, user, locked=False)
 
             return AdminUserStatusUpdateResponse(
                 success=True,

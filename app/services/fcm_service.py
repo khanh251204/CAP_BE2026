@@ -35,6 +35,45 @@ class FCMService:
             return False
 
     @classmethod
+    def get_all_tokens(cls) -> List[str]:
+        """Lấy FCM token của mọi thiết bị đã đăng ký (bỏ trùng)."""
+        tokens: List[str] = []
+        try:
+            for doc in db.collection("user_fcm_tokens").stream():
+                t = (doc.to_dict() or {}).get("fcmToken")
+                if t and t not in tokens:
+                    tokens.append(t)
+        except Exception as e:
+            logger.warning(f"[FCM] Lỗi lấy danh sách token: {e}")
+        return tokens
+
+    @classmethod
+    def send_push_to_all(cls, title: str, body: str, data: Optional[Dict[str, str]] = None) -> int:
+        """
+        Gửi push tới TẤT CẢ thiết bị (dùng cho thông báo hệ thống / bảo trì gửi "ALL").
+        Gửi theo lô 500 token (giới hạn của FCM multicast). Trả về số thiết bị nhận thành công.
+        """
+        tokens = cls.get_all_tokens()
+        payload_data = {k: str(v) for k, v in (data or {}).items()}
+        success = 0
+        for i in range(0, len(tokens), 500):
+            batch = tokens[i:i + 500]
+            try:
+                msg = messaging.MulticastMessage(
+                    notification=messaging.Notification(title=title, body=body),
+                    data=payload_data,
+                    tokens=batch,
+                    android=messaging.AndroidConfig(priority="high"),
+                    apns=messaging.APNSConfig(payload=messaging.APNSPayload(aps=messaging.Aps(sound="default"))),
+                )
+                resp = messaging.send_each_for_multicast(msg)
+                success += resp.success_count
+            except Exception as e:
+                logger.warning(f"[FCM] Lỗi gửi push hàng loạt ({len(batch)} token): {e}")
+        logger.info(f"[FCM] Đã gửi push tới {success}/{len(tokens)} thiết bị (ALL)")
+        return success
+
+    @classmethod
     def get_user_tokens(cls, user_id: str | int) -> List[str]:
         """Lấy tất cả FCM tokens của một User."""
         str_user_id = str(user_id)

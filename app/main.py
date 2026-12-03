@@ -1,9 +1,11 @@
 import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, status
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from fastapi.exceptions import RequestValidationError
 logger = logging.getLogger(__name__)
@@ -11,11 +13,17 @@ logger = logging.getLogger(__name__)
 from app.configs.database import auth_db, check_db_health
 from app.configs.settings import settings
 from app.middlewares.system_log_middleware import SystemLogMiddleware
+from app.middlewares.security_middleware import (
+    HTTPSRedirectMiddleware,
+    RateLimitMiddleware,
+    SecurityHeadersMiddleware,
+)
 from app.services.closing_scheduler import ClosingScheduler
 from app.services.data_lake_service import DataLakeService
 from app.services.notification_cleanup_service import NotificationCleanupScheduler
 from app.services.token_cleanup_service import TokenCleanupScheduler
 from app.services.inactivity_reminder_service import InactivityReminderScheduler
+from app.services.debt_reminder_service import DebtReminderScheduler
 
 # Core routers
 from app.api.stt import router as stt_router
@@ -32,16 +40,18 @@ from app.routes.supplier_route import supplier_router
 from app.routes.transaction_route import transaction_router
 
 # Admin routers
-from app.routes.admin_dashboard_route import router as admin_dashboard_router
+from app.routes.admin_dashboard_route import (
+    router as admin_dashboard_router,
+    ws_admin_router,
+    realtime_admin_router,
+)
 from app.routes.admin_dataset_route import router as admin_dataset_router
 from app.routes.admin_product_route import router as admin_product_router
 from app.routes.admin_transaction_route import router as admin_transaction_router
 from app.routes.admin_user_route import router as admin_user_router
 from app.routes.admin_voice_route import router as admin_voice_router
 from app.routes.admin_system_log_route import router as admin_system_log_router
-from app.routes.admin_notification_route import router as admin_notification_router
-from app.routes.admin_rbac_route import router as admin_rbac_router, ui_router as admin_rbac_ui_router
-from app.routes.admin_closing_route import router as admin_closing_router
+from app.routes.admin_rbac_route import router as admin_rbac_router
 
 
 @asynccontextmanager
@@ -96,7 +106,31 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.error(f"[InactivityReminderScheduler] Start error: {e}")
 
+    # 7. Nhắc công nợ quá hạn mỗi ngày (DEBT_REMINDER)
+    try:
+        DebtReminderScheduler.start()
+    except Exception as e:
+        logger.error(f"[DebtReminderScheduler] Start error: {e}")
+
+    # 8. Khởi động đồng bộ sự kiện Admin Realtime liên tiến trình (đa worker)
+    try:
+        from app.services.websocket_manager import ws_manager
+        ws_manager.start_relay()
+    except Exception as e:
+        logger.error(f"[AdminRealtimeRelay] Start error: {e}")
+
     yield
+
+    try:
+        from app.services.websocket_manager import ws_manager
+        ws_manager.stop_relay()
+    except Exception:
+        pass
+
+    try:
+        DebtReminderScheduler.stop()
+    except Exception:
+        pass
 
     try:
         ClosingScheduler.stop()
@@ -136,14 +170,41 @@ ErrorHandlerService.register_exception_handlers(app)
 # =====================================================
 
 ORIGINS = settings.cors_origins_list
+if settings.is_production:
+    # Không bao giờ cho phép mọi origin khi dùng cookie đăng nhập (allow_credentials=True)
+    if "*" in ORIGINS:
+        logger.error("[Security] CORS_ORIGINS chứa '*' ở production — đã bỏ. Hãy khai báo đúng domain Web Admin.")
+        ORIGINS = [o for o in ORIGINS if o != "*"]
+    for o in ORIGINS:
+        if o.startswith("http://") and "localhost" not in o and "127.0.0.1" not in o:
+            logger.warning(f"[Security] CORS origin không dùng HTTPS ở production: {o}")
+
+# Thứ tự middleware (thêm sau = bọc ngoài):
+#   SystemLog -> [HTTPSRedirect] -> SecurityHeaders -> CORS -> RateLimit -> route
+#   (CORS bọc ngoài RateLimit để response 429 vẫn có header CORS cho Web Admin đọc được)
+app.add_middleware(RateLimitMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=[
+        "Authorization", "Content-Type", "Accept", "Accept-Language", "X-Requested-With",
+        "X-Device-Id", "X-Device-Name", "X-Device", "ngrok-skip-browser-warning",
+    ],
+    expose_headers=["Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining", "Content-Disposition"],
+    max_age=600,
 )
+
+app.add_middleware(SecurityHeadersMiddleware)
+
+if os.getenv("FORCE_HTTPS", "false").strip().lower() in ("1", "true", "yes", "on"):
+    app.add_middleware(HTTPSRedirectMiddleware)
+
+_allowed_hosts = [h.strip() for h in os.getenv("ALLOWED_HOSTS", "").split(",") if h.strip()]
+if _allowed_hosts:
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=_allowed_hosts)
 
 app.add_middleware(SystemLogMiddleware)
 
@@ -175,16 +236,15 @@ CORE_ROUTERS = [
 
 ADMIN_ROUTERS = [
     admin_dashboard_router,
+    ws_admin_router,
+    realtime_admin_router,
     admin_dataset_router,
     admin_product_router,
     admin_transaction_router,
     admin_user_router,
     admin_voice_router,
     admin_system_log_router,
-    admin_notification_router,
     admin_rbac_router,
-    admin_rbac_ui_router,
-    admin_closing_router,
 ]
 
 

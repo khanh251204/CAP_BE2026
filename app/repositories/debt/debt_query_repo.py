@@ -37,16 +37,17 @@ class DebtQueryRepository(DebtPaginatedRepository):
         direction: Optional[str] = None,
         for_update: bool = False
     ) -> Optional[Debt]:
+        loader = selectinload if for_update else joinedload
         query = (
             db.query(Debt)
             .options(
-                joinedload(Debt.customer),
-                joinedload(Debt.supplier),
-                joinedload(Debt.payments).joinedload(DebtPayment.account),
-                joinedload(Debt.transaction).joinedload(Transaction.intent),
-                joinedload(Debt.transaction)
+                loader(Debt.customer),
+                loader(Debt.supplier),
+                loader(Debt.payments).selectinload(DebtPayment.account),
+                loader(Debt.transaction).selectinload(Transaction.intent),
+                loader(Debt.transaction)
                 .selectinload(Transaction.transaction_detail)
-                .joinedload(TransactionDetail.product),
+                .selectinload(TransactionDetail.product),
             )
             .filter(
                 Debt.debt_id == debt_id,
@@ -204,11 +205,12 @@ class DebtQueryRepository(DebtPaginatedRepository):
         order_by: str = "created_at asc",
         for_update: bool = False,
     ) -> List[Debt]:
+        loader = selectinload if for_update else joinedload
         query = (
             db.query(Debt)
             .options(
-                joinedload(Debt.customer),
-                joinedload(Debt.transaction),
+                loader(Debt.customer),
+                loader(Debt.transaction),
             )
             .filter(
                 Debt.customer_id == customer_id,
@@ -230,11 +232,12 @@ class DebtQueryRepository(DebtPaginatedRepository):
         order_by: str = "created_at asc",
         for_update: bool = False,
     ) -> List[Debt]:
+        loader = selectinload if for_update else joinedload
         query = (
             db.query(Debt)
             .options(
-                joinedload(Debt.supplier),
-                joinedload(Debt.transaction),
+                loader(Debt.supplier),
+                loader(Debt.transaction),
             )
             .filter(
                 Debt.supplier_id == supplier_id,

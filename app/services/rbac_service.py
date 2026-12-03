@@ -1,6 +1,7 @@
 from typing import List, Dict, Any, Optional
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
+from app.configs.permissions import PERMISSION_CODES
 from app.repositories.rbac_repository import RBACRepository
 from app.services.permission_service import PermissionService, UserAccess
 from app.schemas.rbac_schema import (
@@ -44,7 +45,7 @@ class RBACService:
                 description=r.description,
                 is_system=r.is_system,
                 user_count=count,
-                permissions=[PermissionItem.model_validate(p) for p in r.permissions],
+                permissions=[PermissionItem.model_validate(p) for p in r.permissions if p.code in PERMISSION_CODES],
                 created_at=r.created_at
             ))
         return RoleListResponse(items=items, total=len(items))
@@ -61,7 +62,7 @@ class RBACService:
             description=role.description,
             is_system=role.is_system,
             user_count=count,
-            permissions=[PermissionItem.model_validate(p) for p in role.permissions],
+            permissions=[PermissionItem.model_validate(p) for p in role.permissions if p.code in PERMISSION_CODES],
             created_at=role.created_at
         )
 
@@ -70,6 +71,8 @@ class RBACService:
         perms = RBACRepository.get_all_permissions(db)
         groups: Dict[str, List[PermissionItem]] = {}
         for p in perms:
+            if p.code not in PERMISSION_CODES:
+                continue
             groups.setdefault(p.module, []).append(PermissionItem.model_validate(p))
         return [PermissionGroupItem(module=m, permissions=p_list) for m, p_list in groups.items()]
 
@@ -85,6 +88,15 @@ class RBACService:
         _check_can_grant(RBACService._actor(db, actor_id), [p.code for p in perms])
 
         new_role = RBACRepository.create_role(db, role_name=norm_name, description=req.description, permissions=perms)
+        try:
+            from app.services.websocket_manager import trigger_admin_update
+            trigger_admin_update(
+                scope="rbac",
+                action="role_created",
+                detail={"role_id": new_role.role_id, "role_name": new_role.role_name, "actor_id": actor_id},
+            )
+        except Exception:
+            pass
         return RoleItem(
             role_id=new_role.role_id,
             role_name=new_role.role_name,
@@ -120,8 +132,16 @@ class RBACService:
         if req.permission_ids is not None:
             perms = RBACRepository.get_permissions_by_ids(db, req.permission_ids)
             current_codes = {p.code for p in role.permissions}
+            # Vai trò ADMIN cố định toàn quyền: không ai được thêm / bớt quyền, kể cả ADMIN (kể cả gọi thẳng API)
+            if role.role_name.upper() == "ADMIN" and {p.code for p in perms} & PERMISSION_CODES != current_codes & PERMISSION_CODES:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Vai trò hệ thống ADMIN là cố định, không được thay đổi quyền"
+                )
+            if role.role_name.upper() == "ADMIN":
+                perms = None
             # Chỉ kiểm tra quyền được THÊM; bỏ bớt quyền thì luôn được phép
-            _check_can_grant(actor, [p.code for p in perms if p.code not in current_codes])
+            _check_can_grant(actor, [p.code for p in perms or [] if p.code not in current_codes])
 
         updated = RBACRepository.update_role(
             db=db,
@@ -131,6 +151,15 @@ class RBACService:
             permissions=perms
         )
         PermissionService.clear_cache()
+        try:
+            from app.services.websocket_manager import trigger_admin_update
+            trigger_admin_update(
+                scope="rbac",
+                action="role_updated",
+                detail={"role_id": updated.role_id, "role_name": updated.role_name, "actor_id": actor_id},
+            )
+        except Exception:
+            pass
         count = RBACRepository.count_users_by_role_id(db, updated.role_id)
         return RoleItem(
             role_id=updated.role_id,
@@ -157,6 +186,15 @@ class RBACService:
 
         RBACRepository.delete_role(db, role)
         PermissionService.clear_cache()
+        try:
+            from app.services.websocket_manager import trigger_admin_update
+            trigger_admin_update(
+                scope="rbac",
+                action="role_deleted",
+                detail={"role_id": role_id, "actor_id": actor_id},
+            )
+        except Exception:
+            pass
 
     @staticmethod
     def assign_user_role(db: Session, user_id: int, role_id: int, actor_id: Optional[int] = None) -> Dict[str, Any]:
@@ -190,6 +228,16 @@ class RBACService:
         db.commit()
         db.refresh(user)
         PermissionService.clear_cache(user.user_id)
+        try:
+            from app.services.websocket_manager import trigger_admin_update
+            trigger_admin_update(
+                scope="rbac",
+                scopes=["rbac", "users"],
+                action="user_role_assigned",
+                detail={"user_id": user.user_id, "role_id": user.role_id, "role": user.role, "actor_id": actor_id},
+            )
+        except Exception:
+            pass
 
         return {
             "success": True,

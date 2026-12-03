@@ -104,6 +104,8 @@ class InventoryStockRepository:
                 "inventory_transaction_id": tx.inventory_transaction_id,
                 "inventory_type": tx.inventory_type,
                 "quantity": float(tx.quantity),
+                # Đơn vị lúc phát sinh: đổi đơn vị sản phẩm sau này không làm lịch sử đổi theo
+                "unit": tx.unit,
                 "quantity_before": float(tx.quantity_before),
                 "quantity_after": float(tx.quantity_after),
                 "note": note_display,

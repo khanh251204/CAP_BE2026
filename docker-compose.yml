@@ -1,18 +1,28 @@
 version: "3.9"
 
+# Triển khai production: Nginx (HTTPS/TLS) đứng trước, API chỉ mở trong mạng nội bộ Docker.
+# Trước khi chạy: đặt chứng chỉ vào deploy/nginx/certs/ (fullchain.pem, privkey.pem)
+#   - thử nghiệm: sh deploy/nginx/gen-self-signed.sh <domain>
+#   - production: Let's Encrypt (certbot) rồi chép/mount 2 file vào thư mục trên.
+
 services:
   api:
     build: .
     container_name: voicecashbook_api
-    ports:
-      - "8000:8000"
+    # Không publish cổng 8000 ra ngoài: mọi request phải đi qua Nginx (HTTPS)
+    expose:
+      - "8000"
     env_file:
       - .env
     environment:
       - APP_ENV=${APP_ENV:-production}
       - ENVIRONMENT=${ENVIRONMENT:-production}
-      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000,http://localhost:5173}
+      - CORS_ORIGINS=${CORS_ORIGINS:-https://admin.example.com}
       - REDIS_URL=${REDIS_URL:-}
+      # Tin header X-Forwarded-* từ Nginx (API không mở ra ngoài nên chỉ Nginx gọi được)
+      - FORWARDED_ALLOW_IPS=*
+      - JWT_COOKIE_SECURE=true
+      - RATE_LIMIT_ENABLED=${RATE_LIMIT_ENABLED:-true}
     volumes:
       - app_logs:/app/logs
       - app_data_lake:/app/data_lake
@@ -24,6 +34,21 @@ services:
       retries: 3
       start_period: 40s
 
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: voicecashbook_nginx
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./deploy/nginx/certs:/etc/nginx/certs:ro
+      - certbot_www:/var/www/certbot:ro
+    restart: unless-stopped
+
 volumes:
   app_logs:
   app_data_lake:
+  certbot_www:

@@ -26,6 +26,22 @@ class SupplierRepository:
         ).first()
 
     @staticmethod
+    def find_by_name_and_user(name: str, user_id: int, db: Session) -> Optional[Supplier]:
+        clean = str(name or "").strip()
+        if not clean:
+            return None
+        exact = db.query(Supplier).filter(
+            Supplier.user_id == user_id,
+            Supplier.supplier_name == clean,
+        ).first()
+        if exact:
+            return exact
+        return db.query(Supplier).filter(
+            Supplier.user_id == user_id,
+            Supplier.supplier_name.ilike(f"%{clean}%"),
+        ).first()
+
+    @staticmethod
     def get_list_by_user(
         user_id: int,
         db: Session,

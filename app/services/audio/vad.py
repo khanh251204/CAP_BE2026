@@ -1,3 +1,4 @@
+import io
 import os
 import wave
 import logging
@@ -23,6 +24,7 @@ class VoiceActivityDetector:
     - Frame Duration: 30 ms (480 samples = 960 bytes)
     - VAD Mode: 2 (Cân bằng độ nhạy)
     - Hangover / Padding: 300 ms trước và sau mỗi đoạn speech để tránh mất âm đầu/âm cuối.
+    Xử lý hoàn toàn trong bộ nhớ (process_pcm); process() chỉ là lớp bọc đọc/ghi file WAV.
     """
 
     def __init__(
@@ -50,14 +52,33 @@ class VoiceActivityDetector:
         if not os.path.exists(input_wav_path):
             raise FileNotFoundError(f"Input file not found: {input_wav_path}")
 
-        # Đọc dữ liệu audio PCM từ WAV
         pcm_data, sample_rate, num_channels = self._read_wav(input_wav_path)
         if sample_rate != self.sample_rate or num_channels != 1:
             raise AudioProcessingError(f"VAD yêu cầu WAV 16kHz Mono. Nhận được: {sample_rate}Hz, {num_channels}ch.")
 
-        frames = self._frame_generator(pcm_data)
-        if not frames:
+        speech_pcm = self.process_pcm(pcm_data)
+
+        if output_wav_path is None:
+            tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
+            tmp.close()
+            output_wav_path = tmp.name
+
+        self._write_wav(output_wav_path, speech_pcm, self.sample_rate)
+        return output_wav_path
+
+    def process_pcm(self, pcm_data: bytes) -> bytes:
+        """
+        Lọc khoảng lặng trên PCM 16-bit mono 16 kHz ngay trong bộ nhớ.
+        Trả về PCM chỉ gồm các đoạn có giọng nói kèm padding.
+        """
+        frame_bytes = self.frame_bytes
+        n_frames = len(pcm_data) // frame_bytes
+        if n_frames == 0:
             raise NoSpeechError("Không phát hiện giọng nói.")
+
+        view = memoryview(pcm_data)
+        is_speech = self.vad.is_speech
+        sr = self.sample_rate
 
         # Thuật toán Ring-buffer + Hangover để giữ padding trước và sau giọng nói
         kept_frames: List[bytes] = []
@@ -66,53 +87,41 @@ class VoiceActivityDetector:
         hangover_counter = 0
         voiced_frames_count = 0
 
-        for frame in frames:
-            is_speech = self.vad.is_speech(frame, self.sample_rate)
-
-            if is_speech:
+        for i in range(n_frames):
+            frame = view[i * frame_bytes:(i + 1) * frame_bytes]
+            if is_speech(frame, sr):
                 voiced_frames_count += 1
                 if not triggered:
                     # Bắt đầu phát hiện giọng nói: kéo cả buffer đệm âm thanh phía trước (pre-padding)
                     triggered = True
                     kept_frames.extend(ring_buffer)
                     ring_buffer.clear()
-                # Reset bộ đếm hangover khi vẫn còn voice
                 hangover_counter = self.num_padding_frames
                 kept_frames.append(frame)
-            else:
-                if triggered:
-                    # Đang trong trạng thái có giọng nói nhưng gặp frame im lặng
-                    if hangover_counter > 0:
-                        hangover_counter -= 1
-                        kept_frames.append(frame)  # Post-padding giữ đuôi âm thanh
-                    else:
-                        triggered = False
-                        ring_buffer.append(frame)
+            elif triggered:
+                if hangover_counter > 0:
+                    hangover_counter -= 1
+                    kept_frames.append(frame)  # Post-padding giữ đuôi âm thanh
                 else:
+                    triggered = False
                     ring_buffer.append(frame)
+            else:
+                ring_buffer.append(frame)
 
-        # Kiểm tra điều kiện có giọng nói
         if voiced_frames_count == 0 or not kept_frames:
             logger.info("VAD: Không phát hiện bất kỳ frame giọng nói nào.")
             raise NoSpeechError("Không phát hiện giọng nói.")
 
-        # Kiểm tra độ dài giọng nói tối thiểu
         total_kept_duration_sec = (len(kept_frames) * self.frame_duration_ms) / 1000.0
         if total_kept_duration_sec < 0.3:
             logger.info(f"VAD: Tổng thời lượng giọng nói quá ngắn ({total_kept_duration_sec:.2f}s).")
             raise AudioTooShortError("Đoạn ghi âm quá ngắn.")
 
-        if output_wav_path is None:
-            tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
-            tmp.close()
-            output_wav_path = tmp.name
-
-        self._write_wav(output_wav_path, b"".join(kept_frames), self.sample_rate)
         logger.info(
             f"VAD phát hiện giọng nói thành công: {voiced_frames_count} voiced frames, "
-            f"độ dài sau lọc={total_kept_duration_sec:.2f}s"
+            f"độ dài sau lọc={total_kept_duration_sec:.2f}s / gốc={n_frames * self.frame_duration_ms / 1000.0:.2f}s"
         )
-        return output_wav_path
+        return b"".join(kept_frames)
 
     def _frame_generator(self, audio_data: bytes) -> List[bytes]:
         """Chia byte stream PCM thành các frame có kích thước cố định."""
@@ -134,6 +143,17 @@ class VoiceActivityDetector:
                 raise AudioProcessingError("VAD chỉ hỗ trợ 16-bit PCM WAV.")
             pcm_data = wf.readframes(wf.getnframes())
             return pcm_data, sample_rate, num_channels
+
+    @staticmethod
+    def pcm_to_wav_bytes(pcm_data: bytes, sample_rate: int = 16000) -> bytes:
+        """Đóng gói PCM 16-bit mono thành WAV trong bộ nhớ (không ghi đĩa)."""
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sample_rate)
+            wf.writeframes(pcm_data)
+        return buf.getvalue()
 
     @staticmethod
     def _write_wav(file_path: str, pcm_data: bytes, sample_rate: int):

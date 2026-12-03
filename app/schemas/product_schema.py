@@ -72,7 +72,7 @@ class ProductResponse(BaseModel):
 
 class InventoryCheckRequest(BaseModel):
     actual_quantity: float = Field(..., ge=0, description="Số lượng đếm thực tế")
-    note: Optional[str] = Field("Kiểm kho định kỳ", description="Ghi chú kiểm kho")
+    note: Optional[str] = Field("Kiểm kho định kỳ", max_length=500, description="Ghi chú kiểm kho")
     reason: Optional[InventoryReasonEnum] = Field(InventoryReasonEnum.ADJUSTMENT, description="Lý do điều chỉnh (ADJUSTMENT hoặc DAMAGE)")
 
 

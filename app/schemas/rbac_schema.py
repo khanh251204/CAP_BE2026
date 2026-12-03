@@ -1,6 +1,16 @@
 from datetime import datetime
 from typing import Optional, List
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+
+def _clean_role_name(value: Optional[str]) -> Optional[str]:
+    """Bỏ khoảng trắng đầu / cuối rồi mới tính độ dài, để "   " không thành vai trò tên rỗng."""
+    if value is None:
+        return None
+    value = value.strip()
+    if len(value) < 2:
+        raise ValueError("Tên vai trò không hợp lệ: phải có ít nhất 2 ký tự, không tính khoảng trắng")
+    return value
 
 
 class PermissionItem(BaseModel):
@@ -41,11 +51,15 @@ class RoleCreateRequest(BaseModel):
     description: Optional[str] = Field(None, max_length=255, description="Mô tả vai trò")
     permission_ids: List[int] = Field(default_factory=list, description="Danh sách ID quyền được gán")
 
+    _role_name = field_validator("role_name")(_clean_role_name)
+
 
 class RoleUpdateRequest(BaseModel):
     role_name: Optional[str] = Field(None, min_length=2, max_length=50, description="Tên vai trò")
     description: Optional[str] = Field(None, max_length=255, description="Mô tả vai trò")
     permission_ids: Optional[List[int]] = Field(None, description="Danh sách ID quyền được cập nhật")
+
+    _role_name = field_validator("role_name")(_clean_role_name)
 
 
 class AssignUserRoleRequest(BaseModel):

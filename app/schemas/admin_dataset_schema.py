@@ -13,7 +13,7 @@ class AdminDatasetPagination(BaseModel):
 class AdminDatasetItem(BaseModel):
     id: int = Field(..., description="ID bản ghi Data Lake / VoiceRecord")
     voice_record_id: int = Field(..., description="ID Voice Record gốc")
-    data_type: str = Field(..., description="Phân loại dữ liệu: RAW, PROCESSED, FEEDBACK, DATASET")
+    data_type: str = Field(..., description="Vùng Data Lake: RAW (Bronze), PROCESSED (Silver), DATASET (sơ khai, chưa đạt mức Gold)")
     source_type: str = Field(..., description="Nguồn dữ liệu: VOICE_PIPELINE, MOBILE, WEB")
     transcript: Optional[str] = Field(None, description="Chuỗi văn bản STT nhận dạng")
     intent: Optional[str] = Field(None, description="Mã intent phân loại")
@@ -32,17 +32,17 @@ class AdminDatasetListResponse(BaseModel):
 
 class AdminDatasetStorageMeta(BaseModel):
     storage_type: str = Field("LOCAL_FS", description="Loại lưu trữ Data Lake: LOCAL_FS hoặc OBJECT_STORAGE")
-    raw_path: Optional[str] = Field(None, description="Đường dẫn lưu trữ Zone Raw")
-    processed_path: Optional[str] = Field(None, description="Đường dẫn lưu trữ Zone Processed")
-    feedback_path: Optional[str] = Field(None, description="Đường dẫn lưu trữ Zone Feedback / Correction")
-    dataset_path: Optional[str] = Field(None, description="Đường dẫn lưu trữ Zone Dataset")
+    raw_path: Optional[str] = Field(None, description="Đường dẫn vùng Raw (Bronze)")
+    processed_path: Optional[str] = Field(None, description="Đường dẫn vùng Processed (Silver) — kết quả AI")
+    correction_path: Optional[str] = Field(None, description="Đường dẫn hiệu chỉnh của người dùng (vùng Processed: processed/correction)")
+    dataset_path: Optional[str] = Field(None, description="Đường dẫn vùng Dataset (sơ khai, chưa đạt mức Gold)")
     ingested_at: Optional[datetime] = Field(None, description="Thời điểm ingest vào Data Lake")
 
 
 class AdminDatasetDetailResponse(BaseModel):
     id: int = Field(..., description="ID bản ghi dataset")
     voice_record_id: int = Field(..., description="ID Voice Record liên kết")
-    data_type: str = Field(..., description="Phân loại: RAW, PROCESSED, FEEDBACK, DATASET")
+    data_type: str = Field(..., description="Vùng Data Lake: RAW (Bronze), PROCESSED (Silver), DATASET (sơ khai, chưa đạt mức Gold)")
     source_type: str = Field(..., description="Nguồn dữ liệu: VOICE_PIPELINE")
     status: str = Field("PROCESSING", description="Trạng thái: SUCCESS, FAILED, PROCESSING, REVIEW")
     user_id: Optional[int] = Field(None, description="ID người dùng")

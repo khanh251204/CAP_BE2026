@@ -7,8 +7,6 @@ from sqlalchemy.orm import Session
 
 from app.schemas.agent_schema import AgentConfirmRequest, CorrectedTransactionSchema
 from app.services.data_lake_service import DataLakeService
-from app.models.voice_record_model import VoiceRecord
-from app.models.transaction_model import Transaction
 
 logger = logging.getLogger(__name__)
 
@@ -145,22 +143,25 @@ class AgentConfirmService:
             payload["items"] = recalculated_items
             payload["total_amount"] = calc_total
         else:
-            # Giao dịch đơn sản phẩm
-            qty = float(corr_dict.get("quantity") if corr_dict.get("quantity") is not None else payload.get("quantity", 0))
-            price_val = corr_dict.get("unit_price") if corr_dict.get("unit_price") is not None else corr_dict.get("price")
-            if price_val is None:
-                price_val = payload.get("unit_price") if payload.get("unit_price") is not None else payload.get("price", 0)
-            price = float(price_val or 0)
-            # Backend tính lại subtotal
-            subtotal = qty * price
-            payload["product_name"] = corr_dict.get("product_name") or corr_dict.get("product") or payload.get("product_name")
-            if corr_dict.get("product_id"):
-                payload["product_id"] = corr_dict["product_id"]
-            payload["quantity"] = qty
-            payload["unit"] = corr_dict.get("unit") or payload.get("unit")
-            payload["unit_price"] = price
-            payload["subtotal"] = subtotal
-            payload["total_amount"] = subtotal
+            # Giao dịch đơn sản phẩm: chỉ tính lại SL × đơn giá cho intent hàng hóa hoặc khi có sửa SL/đơn giá
+            has_item_edit = any(
+                corr_dict.get(k) is not None for k in ("quantity", "unit_price", "price", "product_name", "product", "product_id")
+            )
+            if intent in ("ban_hang", "mua_hang", "nhap_hang") or has_item_edit:
+                qty = float(corr_dict.get("quantity") if corr_dict.get("quantity") is not None else payload.get("quantity", 0))
+                price_val = corr_dict.get("unit_price") if corr_dict.get("unit_price") is not None else corr_dict.get("price")
+                if price_val is None:
+                    price_val = payload.get("unit_price") if payload.get("unit_price") is not None else payload.get("price", 0)
+                price = float(price_val or 0)
+                subtotal = qty * price
+                payload["product_name"] = corr_dict.get("product_name") or corr_dict.get("product") or payload.get("product_name")
+                if corr_dict.get("product_id"):
+                    payload["product_id"] = corr_dict["product_id"]
+                payload["quantity"] = qty
+                payload["unit"] = corr_dict.get("unit") or payload.get("unit")
+                payload["unit_price"] = price
+                payload["subtotal"] = subtotal
+                payload["total_amount"] = subtotal
 
         # Cập nhật thông tin đối tác & thanh toán
         if "customer_name" in corr_dict or "customer" in corr_dict:
@@ -217,7 +218,7 @@ class AgentConfirmService:
 
         # Ghi nợ: route đọc `amount` / `original_amount`, không đọc total_amount.
         # Nếu user sửa SL / đơn giá mà không sửa số tiền → tính lại số tiền nợ.
-        if intent in ("ghi_no_khach_hang", "khach_ghi_no", "ghi_no_nha_cung_cap", "ncc_ghi_no"):
+        if intent in ("ghi_no_khach_hang", "khach_ghi_no", "ghi_no_nha_cung_cap", "ghi_no_ncc", "ncc_ghi_no"):
             if corr_dict.get("amount") is None and (
                 corr_dict.get("quantity") is not None or corr_dict.get("unit_price") is not None
             ):
@@ -226,29 +227,6 @@ class AgentConfirmService:
             if payload.get("amount") is not None:
                 payload["original_amount"] = payload["amount"]
                 payload["total_amount"] = payload["amount"]
-
-        # Thêm sản phẩm: ProductService ưu tiên `name`/`default_unit` cũ → đồng bộ bản sửa.
-        if intent == "them_san_pham":
-            if corr_dict.get("product_name"):
-                payload["name"] = corr_dict["product_name"]
-            if corr_dict.get("unit"):
-                payload["default_unit"] = corr_dict["unit"]
-            if corr_dict.get("unit_price") is not None:
-                payload["price"] = corr_dict["unit_price"]
-
-        # Sửa sản phẩm: route chỉ đọc payload["data"] → đưa bản sửa vào đó.
-        if intent == "sua_san_pham":
-            data = dict(payload.get("data") or {})
-            if corr_dict.get("unit_price") is not None:
-                data["unit_price"] = corr_dict["unit_price"]
-            if corr_dict.get("unit"):
-                data["default_unit"] = corr_dict["unit"]
-            new_name = corr_dict.get("product_name")
-            if new_name and new_name.strip().lower() != str(pending_payload.get("product_name") or "").strip().lower():
-                data["product_name"] = new_name
-            # Giữ tên gốc để hiển thị / diff, không ghi đè bằng tên mới
-            payload["product_name"] = pending_payload.get("product_name")
-            payload["data"] = data
 
         # 3. Tính diff và correction_type
         diff_ai: Dict[str, Any] = {}

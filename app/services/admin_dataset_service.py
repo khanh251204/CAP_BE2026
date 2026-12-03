@@ -4,7 +4,7 @@ from typing import Optional, List, Dict, Any
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
-from sqlalchemy import func, or_, and_
+from sqlalchemy import func
 
 from app.models.voice_record_model import VoiceRecord
 from app.models.user_model import User
@@ -25,6 +25,15 @@ from app.schemas.admin_dataset_schema import (
 
 
 class AdminDatasetService:
+
+    @staticmethod
+    def _classify(record) -> str:
+        """Mỗi bản ghi thuộc đúng một vùng; dùng chung cho danh sách, chi tiết và thẻ thống kê để số liệu khớp nhau."""
+        if record.status == "FAILED" or not (record.transcript or "").strip():
+            return "RAW"
+        if record.status == "SUCCESS" or record.transaction_id:
+            return "DATASET"
+        return "PROCESSED"
 
     @classmethod
     def list_dataset(
@@ -68,23 +77,13 @@ class AdminDatasetService:
 
             # Phân loại dữ liệu Data Lake
             # DATASET chỉ tính các mẫu đã xác nhận thành công (SUCCESS)
-            is_success = (record.status == "SUCCESS") or (bool(record.transaction_id) and record.status != "FAILED")
-            if correction:
-                classified_type = "FEEDBACK"
-            elif is_success and record.transcript and (record.intent or intent_name or llm_data.get("intent")):
-                classified_type = "DATASET"
-            elif record.transcript or record.llm_output:
-                classified_type = "PROCESSED"
-            else:
-                classified_type = "RAW"
+            # 3 vùng: DATASET (sơ khai, chưa đạt mức Gold) > PROCESSED (Silver, gồm cả mẫu có hiệu chỉnh) > RAW (Bronze)
+            classified_type = cls._classify(record)
 
             if target_type:
-                if target_type == "RAW":
-                    matches = bool(record.audio_path) or classified_type == "RAW"
-                elif target_type == "PROCESSED":
-                    matches = bool(record.transcript or record.llm_output) or classified_type == "PROCESSED"
-                elif target_type == "DATASET":
-                    matches = bool(is_success and record.transcript)
+                if target_type in ("FEEDBACK", "CORRECTION"):
+                    # Tương thích bộ lọc cũ: mẫu có hiệu chỉnh của người dùng (thuộc vùng Processed)
+                    matches = bool(correction)
                 else:
                     matches = classified_type == target_type
                 if not matches:
@@ -145,19 +144,11 @@ class AdminDatasetService:
 
         record, user, transaction, intent_name = row
         llm_data = AdminVoiceAiService._extract_llm_data(record.llm_output)
-        ai_result = AdminVoiceAiService.get_ai_result(db, voice_id)
+        ai_result = AdminVoiceAiService.get_ai_result(db, voice_id, allow_empty=True)  # mẫu RAW chưa có kết quả AI vẫn xem được
         storage_meta = DataLakeService.get_storage_meta(record.voice_id, record.created_at)
 
         # Quyết định data_type
-        is_success = (record.status == "SUCCESS") or (bool(record.transaction_id) and record.status != "FAILED")
-        if ai_result.correction:
-            data_type = "FEEDBACK"
-        elif is_success and record.transcript and ai_result.intent:
-            data_type = "DATASET"
-        elif record.transcript or record.llm_output:
-            data_type = "PROCESSED"
-        else:
-            data_type = "RAW"
+        data_type = cls._classify(record)
 
         audio_url = None
         if record.audio_path:
@@ -194,20 +185,10 @@ class AdminDatasetService:
     def get_summary(cls, db: Session) -> AdminDatasetSummaryResponse:
         total = db.query(func.count(VoiceRecord.voice_id)).scalar() or 0
 
-        raw_count = db.query(func.count(VoiceRecord.voice_id)).filter(
-            VoiceRecord.audio_path.isnot(None)
-        ).scalar() or 0
-
-        proc_count = db.query(func.count(VoiceRecord.voice_id)).filter(
-            or_(VoiceRecord.transcript.isnot(None), VoiceRecord.llm_output.isnot(None))
-        ).scalar() or 0
-
-        dataset_count = db.query(func.count(VoiceRecord.voice_id)).filter(
-            and_(
-                VoiceRecord.transcript.isnot(None),
-                or_(VoiceRecord.status == "SUCCESS", and_(VoiceRecord.transaction_id.isnot(None), VoiceRecord.status != "FAILED"))
-            )
-        ).scalar() or 0
+        zones = {"RAW": 0, "PROCESSED": 0, "DATASET": 0}
+        for row in db.query(VoiceRecord.status, VoiceRecord.transcript, VoiceRecord.transaction_id):
+            zones[cls._classify(row)] += 1
+        raw_count, proc_count, dataset_count = zones["RAW"], zones["PROCESSED"], zones["DATASET"]
 
         # Intent distribution
         intent_rows = db.query(VoiceRecord.intent, func.count(VoiceRecord.voice_id))\

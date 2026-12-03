@@ -1,0 +1,2 @@
+# Đặt fullchain.pem và privkey.pem tại đây (KHÔNG commit khóa riêng)
+*.pem

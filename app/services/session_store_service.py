@@ -41,6 +41,7 @@ class SessionStoreService:
 
     DEFAULT_TTL_SECONDS = 600
     REDIS_PREFIX = "pending_conf:"
+    REDIS_EXP_PREFIX = "pending_conf_exp:"
     _memory_cache: dict[str, tuple[dict, datetime]] = {}
 
     @classmethod
@@ -82,6 +83,8 @@ class SessionStoreService:
                     ttl_seconds,
                     serialized
                 )
+                # Dấu vết sống lâu hơn bản nháp, để phân biệt "đã hết hạn" với "chưa từng có"
+                _redis_client.setex(f"{cls.REDIS_EXP_PREFIX}{norm_key}", ttl_seconds + 86400, "1")
                 return True
             except Exception as e:
                 logger.warning("[SessionStore] Lỗi ghi Redis: %s. Chuyển sang fallback DB.", e)
@@ -117,6 +120,37 @@ class SessionStoreService:
         # 3. Fallback in-memory cache
         cls._memory_cache[norm_key] = (data, expires_at)
         return True
+
+    @classmethod
+    def is_expired(cls, session_key: Union[str, int]) -> bool:
+        """Có bản nháp chờ xác nhận nhưng đã quá hạn TTL (gọi TRƯỚC get_confirmation vì hàm đó xóa bản quá hạn)."""
+        norm_key = cls._normalize_key(session_key)
+        now_utc = datetime.now(timezone.utc)
+
+        if _redis_available and _redis_client:
+            try:
+                if _redis_client.exists(f"{cls.REDIS_PREFIX}{norm_key}"):
+                    return False
+                if _redis_client.exists(f"{cls.REDIS_EXP_PREFIX}{norm_key}"):
+                    return True
+            except Exception as e:
+                logger.warning("[SessionStore] Lỗi đọc Redis: %s", e)
+
+        try:
+            with get_db_session() as db:
+                record = db.query(UserPendingConfirmation).filter(
+                    UserPendingConfirmation.session_key == norm_key
+                ).first()
+                if record:
+                    exp = record.expires_at
+                    if exp.tzinfo is None:
+                        exp = exp.replace(tzinfo=timezone.utc)
+                    return exp < now_utc
+        except Exception as e:
+            logger.warning("[SessionStore] Lỗi đọc DB session: %s", e)
+
+        cached = cls._memory_cache.get(norm_key)
+        return bool(cached and cached[1] < now_utc)
 
     @classmethod
     def get_confirmation(cls, session_key: Union[str, int]) -> Optional[dict]:
@@ -193,7 +227,7 @@ class SessionStoreService:
 
         if _redis_available and _redis_client:
             try:
-                _redis_client.delete(f"{cls.REDIS_PREFIX}{norm_key}")
+                _redis_client.delete(f"{cls.REDIS_PREFIX}{norm_key}", f"{cls.REDIS_EXP_PREFIX}{norm_key}")
                 deleted = True
             except Exception as e:
                 logger.warning("[SessionStore] Lỗi xóa Redis: %s", e)

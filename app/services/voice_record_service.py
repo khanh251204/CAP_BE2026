@@ -52,11 +52,90 @@ def create_voice_record(
     # Ingest Data Lake Foundation (Decoupled, lỗi Data Lake không làm hỏng transaction nghiệp vụ)
     try:
         from app.services.data_lake_service import DataLakeService
-        DataLakeService.ingest_record(record, db=db)
+        DataLakeService.ingest_record_background(record.voice_id)
+    except Exception:
+        pass
+
+    try:
+        from app.services.websocket_manager import trigger_admin_update
+        trigger_admin_update(
+            scope="voice",
+            action="voice_created",
+            detail={"voice_id": record.voice_id, "user_id": record.user_id, "status": record.status, "intent": record.intent},
+        )
     except Exception:
         pass
 
     return record
+
+
+def update_voice_record_audio_url(voice_id: int, audio_url: str) -> bool:
+    """Gắn URL âm thanh sau khi upload Cloudinary thành công và đẩy sự kiện realtime cho Admin."""
+    from app.configs.database import SessionLocal
+    from app.services.data_lake_service import DataLakeService
+
+    with SessionLocal() as db:
+        rec = db.query(VoiceRecord).filter(VoiceRecord.voice_id == voice_id).first()
+        if rec is None:
+            return False
+        rec.audio_path = audio_url
+        db.commit()
+        db.refresh(rec)
+        try:
+            DataLakeService.ingest_record_background(voice_id)
+        except Exception:
+            pass
+        try:
+            from app.services.websocket_manager import trigger_admin_update
+            trigger_admin_update(
+                scope="voice",
+                action="voice_audio_uploaded",
+                detail={"voice_id": voice_id, "user_id": rec.user_id},
+            )
+        except Exception:
+            pass
+    return True
+
+
+def update_voice_record_analysis(voice_id: int, current_user_id: int, result: Dict[str, Any]) -> bool:
+    """Cập nhật intent, token_usage và trạng thái VoiceRecord sau bước phân tích Agent, kèm bắn realtime cho Admin."""
+    from app.configs.database import SessionLocal
+    from app.ai.token_usage import merge_usage
+
+    with SessionLocal() as db_session:
+        v_rec = db_session.query(VoiceRecord).filter(VoiceRecord.voice_id == voice_id).first()
+        if not v_rec:
+            return False
+        v_rec.intent = result.get("intent")
+        v_rec.llm_output = merge_usage(v_rec.llm_output, result.get("analysis"))
+        if not v_rec.user_id:
+            v_rec.user_id = current_user_id
+        mcp_res = result.get("mcp_result") if isinstance(result, dict) else None
+        if not result.get("success") or (
+            isinstance(mcp_res, dict)
+            and (mcp_res.get("success") is False or mcp_res.get("status") in ("error", "need_information"))
+        ):
+            v_rec.status = "FAILED"
+            err_msg = (mcp_res.get("message") if isinstance(mcp_res, dict) else None) or result.get("message")
+            if err_msg:
+                v_rec.error_message = str(err_msg)
+        elif (
+            isinstance(mcp_res, dict)
+            and mcp_res.get("status") != "waiting_confirmation"
+            and mcp_res.get("success") is True
+        ):
+            v_rec.status = "SUCCESS"
+        db_session.commit()
+        try:
+            from app.services.websocket_manager import trigger_admin_update
+            trigger_admin_update(
+                scope="voice",
+                action="voice_analyzed",
+                detail={"voice_id": voice_id, "user_id": v_rec.user_id, "intent": v_rec.intent, "status": v_rec.status},
+            )
+        except Exception:
+            pass
+    return True
 
 
 def link_voice_record_to_transaction(
@@ -94,7 +173,18 @@ def link_voice_record_to_transaction(
     # Cập nhật Data Lake snapshot sau khi giao dịch được xác nhận thành công
     try:
         from app.services.data_lake_service import DataLakeService
-        DataLakeService.ingest_record(record, transaction=tx, db=db)
+        DataLakeService.ingest_record_background(voice_id, transaction_id=transaction_id)
+    except Exception:
+        pass
+
+    try:
+        from app.services.websocket_manager import trigger_admin_update
+        trigger_admin_update(
+            scope="voice",
+            scopes=["voice", "datasets", "transactions", "dashboard"],
+            action="voice_confirmed",
+            detail={"voice_id": voice_id, "transaction_id": transaction_id, "user_id": record.user_id, "status": status},
+        )
     except Exception:
         pass
 
@@ -125,7 +215,17 @@ def mark_voice_record_rejected(
 
     try:
         from app.services.data_lake_service import DataLakeService
-        DataLakeService.ingest_record(record, db=db)
+        DataLakeService.ingest_record_background(voice_id)
+    except Exception:
+        pass
+
+    try:
+        from app.services.websocket_manager import trigger_admin_update
+        trigger_admin_update(
+            scope="voice",
+            action="voice_rejected",
+            detail={"voice_id": voice_id, "user_id": record.user_id, "status": "FAILED"},
+        )
     except Exception:
         pass
 

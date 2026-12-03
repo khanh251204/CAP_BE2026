@@ -133,20 +133,40 @@ class ExpenseService:
         return intent.intent_id if intent else None
 
     @classmethod
-    def get_default_account(cls, db: Session, user_id: int, account_id: Optional[int] = None) -> Optional[Account]:
+    def get_default_account(
+        cls,
+        db: Session,
+        user_id: int,
+        account_id: Optional[int] = None,
+        for_update: bool = False,
+    ) -> Optional[Account]:
         """
         Lấy tài khoản nguồn chi tiền (tiền mặt / tài khoản ngân hàng).
+        Khi for_update=True sẽ khóa dòng (SELECT ... FOR UPDATE) để tránh race condition số dư.
         """
         if account_id:
-            acc = db.query(Account).filter(Account.account_id == account_id, Account.user_id == user_id).first()
+            query = db.query(Account).filter(Account.account_id == account_id, Account.user_id == user_id)
+            if for_update:
+                query = query.with_for_update()
+            acc = query.first()
             if acc:
                 return acc
 
         # Ưu tiên tài khoản chính (is_active) hoặc tài khoản đầu tiên của user
-        return db.query(Account).filter(
+        active_query = db.query(Account).filter(
             Account.user_id == user_id,
             Account.is_active == True
-        ).first() or db.query(Account).filter(Account.user_id == user_id).first()
+        )
+        if for_update:
+            active_query = active_query.with_for_update()
+        acc = active_query.first()
+        if acc:
+            return acc
+
+        fallback_query = db.query(Account).filter(Account.user_id == user_id)
+        if for_update:
+            fallback_query = fallback_query.with_for_update()
+        return fallback_query.first()
 
     @classmethod
     def create_expense(
@@ -173,10 +193,6 @@ class ExpenseService:
                 detail="Số tiền chi phí phải lớn hơn 0"
             )
 
-        category = cls.resolve_category(db, user_id, category_name=category_name, category_id=category_id)
-        intent_id = cls.get_intent_id(db)
-        account = cls.get_default_account(db, user_id, account_id=account_id)
-
         status_clean = (payment_status or "PAID").upper()
         if status_clean not in ["PAID", "PENDING", "PARTIAL"]:
             status_clean = "PAID"
@@ -186,38 +202,54 @@ class ExpenseService:
 
         tx_date = transaction_date or datetime.now()
 
-        # Quy tắc chốt sổ: không ghi chi phí mới vào kỳ đã chốt
-        from app.services.closing.closing_guard import assert_date_open
-        assert_date_open(db, user_id, tx_date)
+        try:
+            # Quy tắc chốt sổ: kiểm tra trước khi flush danh mục mới để không tạo dữ liệu mồ côi
+            from app.services.closing.closing_guard import assert_date_open
+            assert_date_open(db, user_id, tx_date)
 
-        # Tạo Transaction
-        tx = Transaction(
-            user_id=user_id,
-            intent_id=intent_id,
-            category_id=category.category_id if category else None,
-            account_id=account.account_id if account else None,
-            customer_id=None,
-            supplier_id=None,
-            total_amount=amount_dec,
-            payment_status=status_clean,
-            input_method=method_clean,
-            input_text=input_text or note or f"Chi phí: {category.category_name if category else 'Khác'}",
-            note=note or (category.category_name if category else "Chi phí"),
-            transaction_date=tx_date,
-            created_at=datetime.now(),
-            updated_at=datetime.now()
-        )
-        db.add(tx)
-        db.flush()
+            category = cls.resolve_category(db, user_id, category_name=category_name, category_id=category_id)
+            intent_id = cls.get_intent_id(db)
+            account = cls.get_default_account(
+                db,
+                user_id,
+                account_id=account_id,
+                for_update=(status_clean == "PAID"),
+            )
 
-        # Trừ tiền tài khoản nếu đã thanh toán
-        if status_clean == "PAID" and account:
-            curr_balance = Decimal(str(account.balance or 0))
-            account.balance = curr_balance - amount_dec
-            account.updated_at = datetime.now()
+            # Tạo Transaction
+            tx = Transaction(
+                user_id=user_id,
+                intent_id=intent_id,
+                category_id=category.category_id if category else None,
+                account_id=account.account_id if account else None,
+                customer_id=None,
+                supplier_id=None,
+                total_amount=amount_dec,
+                payment_status=status_clean,
+                input_method=method_clean,
+                input_text=input_text or note or f"Chi phí: {category.category_name if category else 'Khác'}",
+                note=note or (category.category_name if category else "Chi phí"),
+                transaction_date=tx_date,
+                created_at=datetime.now(),
+                updated_at=datetime.now()
+            )
+            db.add(tx)
+            db.flush()
 
-        db.commit()
-        db.refresh(tx)
+            # Trừ tiền tài khoản nếu đã thanh toán
+            if status_clean == "PAID" and account:
+                curr_balance = Decimal(str(account.balance or 0))
+                account.balance = curr_balance - amount_dec
+                account.updated_at = datetime.now()
+
+            db.commit()
+            db.refresh(tx)
+        except HTTPException:
+            db.rollback()
+            raise
+        except Exception:
+            db.rollback()
+            raise
 
         # Trigger Realtime WebSocket Report Notification
         try:

@@ -28,10 +28,19 @@ class NotificationController:
         notification_id: str,
         user_id: str
     ):
-        return NotificationService.mark_as_read(
+        result = NotificationService.mark_as_read(
             notification_id,
             user_id
         )
+
+        if not result.get("success"):
+            status_code = 404 if result.get("code") == "NOT_FOUND" else 403
+            raise HTTPException(
+                status_code=status_code,
+                detail=result.get("message")
+            )
+
+        return result
 
     @staticmethod
     def delete_notification(

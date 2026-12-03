@@ -4,7 +4,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.configs.jwt import create_access_token, ACCESS_TOKEN_EXPIRE_MINUTES
+from app.configs.jwt import create_access_token, create_password_fingerprint, ACCESS_TOKEN_EXPIRE_MINUTES
 from app.configs.roles import Roles
 from app.configs.security import verify_password
 from app.repositories.user_repository import (
@@ -36,6 +36,15 @@ from app.services.auth.account_lock_service import (
 logger = logging.getLogger(__name__)
 
 
+def _alert_new_device(user_id, client: dict | None) -> None:
+    """Cảnh báo đăng nhập từ thiết bị mới (chạy nền, lỗi không ảnh hưởng đăng nhập)."""
+    try:
+        from app.services.login_device_service import notify_if_new_device_async
+        notify_if_new_device_async(user_id, client)
+    except Exception as e:
+        logger.warning(f"Không khởi chạy kiểm tra thiết bị mới cho user {user_id}: {e}")
+
+
 def record_user_login(user_id: int | str):
     try:
         from app.configs.firebase import db
@@ -53,7 +62,8 @@ def create_session(db: Session, user) -> dict:
         "sub": str(user.user_id),
         "email": user.email,
         "role": user.role,
-        "business_type": user.business_type
+        "business_type": user.business_type,
+        "pwf": create_password_fingerprint(user.password_hash)
     })
 
     refresh_token = create_refresh_token(
@@ -78,7 +88,8 @@ def create_access_session(user) -> dict:
         "sub": str(user.user_id),
         "email": user.email,
         "role": user.role,
-        "business_type": user.business_type
+        "business_type": user.business_type,
+        "pwf": create_password_fingerprint(user.password_hash)
     })
 
     return {
@@ -154,6 +165,7 @@ def login_user(db: Session, data: LoginRequest, client: dict | None = None):
         session = create_session(db, user)
         db.commit()
         db.refresh(user)
+        _alert_new_device(user.user_id, client)
         return {
             "success": True,
             **session,
@@ -174,7 +186,7 @@ def login_user(db: Session, data: LoginRequest, client: dict | None = None):
 DEFAULT_GOOGLE_BUSINESS_TYPE = "RESELLER"
 
 
-def google_login(db: Session, data: GoogleLoginRequest):
+def google_login(db: Session, data: GoogleLoginRequest, client: dict | None = None):
     google_data = verify_google_id_token(data.idToken)
     google_id = google_data["googleId"]
     email = normalize_email(google_data["email"])
@@ -218,6 +230,7 @@ def google_login(db: Session, data: GoogleLoginRequest):
         session = create_session(db, user)
         db.commit()
         db.refresh(user)
+        _alert_new_device(user.user_id, client)
 
         return {
             "success": True,

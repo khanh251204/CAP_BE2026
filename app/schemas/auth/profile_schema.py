@@ -1,11 +1,13 @@
 from typing import Literal, Optional
-from pydantic import BaseModel, Field, ConfigDict, model_validator
+from pydantic import BaseModel, Field, ConfigDict, field_validator, model_validator
+
+from app.schemas.phone_validator import validate_partner_phone
 
 
 class UpdateProfileRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
 
-    fullName: Optional[str] = Field(default=None, min_length=2, max_length=255, alias="full_name")
+    fullName: Optional[str] = Field(default=None, max_length=255, alias="full_name")
     phone: Optional[str] = Field(default=None, max_length=20, alias="phone_number")
     phoneNumber: Optional[str] = Field(default=None, max_length=20)
     province: Optional[str] = Field(default=None, max_length=100, alias="region")
@@ -18,6 +20,23 @@ class UpdateProfileRequest(BaseModel):
     wardCode: Optional[str] = Field(default=None, max_length=20, alias="ward_code")
     wardName: Optional[str] = Field(default=None, max_length=150, alias="ward_name")
     addressDetail: Optional[str] = Field(default=None, max_length=255, alias="address_detail")
+
+    @field_validator("fullName")
+    @classmethod
+    def validate_full_name(cls, value):
+        if value is None:
+            return value
+        text = value.strip()
+        if not text:
+            raise ValueError("Họ và tên không được để trống")
+        if len(text) < 2:
+            raise ValueError("Họ và tên phải có ít nhất 2 ký tự")
+        return text
+
+    @field_validator("phone", "phoneNumber")
+    @classmethod
+    def validate_phone(cls, value):
+        return validate_partner_phone(value)
 
     @model_validator(mode="after")
     def validate_profile(self):

@@ -23,7 +23,8 @@ class TransactionDetail(Base):
     # Snapshot tên sản phẩm tại thời điểm giao dịch (bảo đảm hóa đơn bất biến)
     product_name = Column(String(255), nullable=True)
     
-    quantity = Column(Numeric(15, 0), nullable=False)
+    # 2 chữ số thập phân để lưu số lượng lẻ (0.5 kg, 3.5 kg, 0.25 kg) — đồng bộ với Inventory_Transaction
+    quantity = Column(Numeric(15, 2), nullable=False)
     unit = Column(String(50), nullable=False)
     
     # 3. Đơn giá không được để NULL, mặc định = 0.00

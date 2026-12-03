@@ -1,3 +1,4 @@
+import logging
 import os
 import json
 
@@ -6,7 +7,8 @@ from app.ai.llm.groq_client_pool import get_groq_pool
 
 from app.services.audio.hallucination import is_speech_hallucination
 
-load_dotenv()
+load_dotenv(override=True)
+logger = logging.getLogger(__name__)
 
 
 class GroqService:
@@ -54,6 +56,15 @@ class GroqService:
             self.analysis_model = self.active_ai_model.split(":", 1)[1].strip()
             self.provider = get_model_provider(provider_name="llama_local", model_name=self.analysis_model)
 
+        elif key_lower.startswith("vllm:"):
+            # Nhánh v1 sử dụng Qwen 27B trên Groq, không dùng vLLM 4B
+            logger.warning(
+                "ACTIVE_AI_MODEL='%s' không dùng trên nhánh v1; tự động chuyển về qwen/qwen3.8-27b.",
+                self.active_ai_model,
+            )
+            self.analysis_model = _GROQ_ALIASES["qwen_27b"]
+            self.provider = get_model_provider(provider_name="groq", model_name=self.analysis_model)
+
         else:
             # Cho phép điền thẳng tên model Groq trong .env (vd: ACTIVE_AI_MODEL=qwen/qwen3.8-27b)
             self.analysis_model = self.active_ai_model
@@ -74,13 +85,25 @@ class GroqService:
         with open(file_path, "rb") as file:
             audio_bytes = file.read()
 
+        return self.transcribe_bytes(audio_bytes, filename=os.path.basename(file_path))
+
+    def transcribe_bytes(self, audio_bytes: bytes, filename: str = "audio.wav") -> str:
+        """
+        Gửi thẳng audio trong bộ nhớ tới Groq Whisper (không đọc/ghi file).
+        Có timeout riêng (STT_TIMEOUT_SECONDS, mặc định 15s) để request treo không kéo dài cả luồng voice.
+        """
+        if not audio_bytes:
+            return ""
+        timeout = float(os.getenv("STT_TIMEOUT_SECONDS", "15"))
+
         transcription = self.groq.call(
             lambda client: client.audio.transcriptions.create(
-                file=(os.path.basename(file_path), audio_bytes),
+                file=(filename, audio_bytes),
                 model=self.transcription_model,
                 language="vi",
-                prompt="Giao dịch bán hàng, mua hàng, nhập kho, xuất kho, kiểm kho, ghi nợ, chi tiền, giá tiền, số lượng sản phẩm.",
-                temperature=0.0
+                prompt="Giao dịch bán hàng, mua hàng, nhập hàng, ghi nợ khách hàng, thu nợ, trả nợ nhà cung cấp, chi phí, giá tiền, số lượng sản phẩm.",
+                temperature=0.0,
+                timeout=timeout,
             )
         )
 

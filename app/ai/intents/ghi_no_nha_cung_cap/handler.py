@@ -2,7 +2,7 @@ from typing import Any
 from datetime import datetime
 
 from app.configs.database import get_db_session
-from app.models.supplier_model import Supplier
+from app.services.supplier_service import SupplierService
 from app.services.new_supplier_service import NEW_SUPPLIER_KEY, new_supplier_question
 from app.ai.intents.missing_info import first_value, is_not_positive
 from .validator import validate
@@ -109,13 +109,10 @@ class GhiNoNhaCungCapHandler:
         if not supplier_id:
             db = get_db_session()
             try:
-                db_supplier = (
-                    db.query(Supplier)
-                    .filter(
-                        Supplier.user_id == user_id,
-                        Supplier.supplier_name.ilike(f"%{supplier_name}%")
-                    )
-                    .first()
+                db_supplier = SupplierService.find_supplier(
+                    user_id=user_id,
+                    db=db,
+                    name=str(supplier_name),
                 )
                 if db_supplier:
                     supplier_id = db_supplier.supplier_id

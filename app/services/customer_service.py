@@ -90,6 +90,27 @@ class CustomerService:
         }
 
     @staticmethod
+    def find_customer_by_name(
+        user_id: int,
+        name: str,
+        db: Session,
+    ) -> Optional[Customer]:
+        return CustomerRepository.find_by_name_and_user(name=name, user_id=user_id, db=db)
+
+    @staticmethod
+    def find_customer(
+        user_id: int,
+        db: Session,
+        customer_id: Optional[int] = None,
+        name: Optional[str] = None,
+    ) -> Optional[Customer]:
+        if customer_id:
+            return CustomerRepository.get_by_id_and_user(customer_id=int(customer_id), user_id=user_id, db=db)
+        if name:
+            return CustomerRepository.find_by_name_and_user(name=name, user_id=user_id, db=db)
+        return None
+
+    @staticmethod
     def get_customer_detail(
         customer_id: int,
         user_id: int,

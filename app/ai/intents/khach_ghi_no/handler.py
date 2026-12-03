@@ -2,7 +2,7 @@ from typing import Any
 
 from app.ai.mcp.client import call_mcp_tool, normalize_mcp_result
 from app.configs.database import get_db_session
-from app.models.customer_model import Customer
+from app.services.customer_service import CustomerService
 from app.services.new_customer_service import NEW_CUSTOMER_KEY, new_customer_question
 from .validator import validate
 from .payload import build_payload
@@ -189,31 +189,17 @@ class KhachGhiNoHandler:
                 "message": message
             }
 
-        # 3. Tìm Customer trong Database để lấy customer_id (không tự tạo mới)
+        # 3. Tìm Customer qua CustomerService để lấy customer_id (không tự tạo mới)
         customer_id = entities.get("customer_id")
         is_new_customer = False
         if not customer_id:
             db = get_db_session()
             try:
-                clean_customer_name = str(customer_name).strip()
-                db_customer = (
-                    db.query(Customer)
-                    .filter(
-                        Customer.user_id == user_id,
-                        Customer.customer_name == clean_customer_name
-                    )
-                    .first()
+                db_customer = CustomerService.find_customer_by_name(
+                    user_id=user_id,
+                    name=str(customer_name),
+                    db=db,
                 )
-                if not db_customer:
-                    db_customer = (
-                        db.query(Customer)
-                        .filter(
-                            Customer.user_id == user_id,
-                            Customer.customer_name.ilike(f"%{clean_customer_name}%")
-                        )
-                        .first()
-                    )
-
                 if db_customer:
                     customer_id = db_customer.customer_id
                     if hasattr(db_customer, "customer_name") and isinstance(db_customer.customer_name, str):

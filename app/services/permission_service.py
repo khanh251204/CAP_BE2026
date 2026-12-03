@@ -40,6 +40,7 @@ class UserAccess:
     role_name: str
     permissions: FrozenSet[str]
     is_locked: bool = False
+    password_fingerprint: str = ""
 
     @property
     def is_admin(self) -> bool:
@@ -83,6 +84,8 @@ class PermissionService:
             if not user:
                 return UserAccess(user_id, False, "", frozenset())
             # Admin khóa tài khoản -> chặn ngay cả khi access token cũ chưa hết hạn
+            from app.configs.jwt import create_password_fingerprint
+            fingerprint = create_password_fingerprint(user.password_hash)
             is_locked = bool(user.lock_until and user.lock_until > datetime.utcnow())
 
             role = user.role_rel
@@ -94,6 +97,7 @@ class PermissionService:
                         user_id, True, FALLBACK_ROLE,
                         frozenset(DEFAULT_ROLE_PERMISSIONS.get(FALLBACK_ROLE, [])),
                         is_locked,
+                        fingerprint,
                     )
 
             return UserAccess(
@@ -102,6 +106,7 @@ class PermissionService:
                 str(role.role_name or "").strip().upper(),
                 frozenset(p.code for p in role.permissions),
                 is_locked,
+                fingerprint,
             )
         finally:
             if own_session:

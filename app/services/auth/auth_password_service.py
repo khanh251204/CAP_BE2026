@@ -38,6 +38,7 @@ from app.services.otp_service import (
     UNLOCK_ACCOUNT
 )
 from app.services.auth.account_lock_service import (
+    is_locked,
     is_locked_by_failed_logins,
     unlock_account,
     record_lock_event,
@@ -50,6 +51,7 @@ from app.services.auth.auth_registration_service import (
     user_to_dict
 )
 from app.services.auth.auth_login_service import create_session
+from app.services.permission_service import PermissionService
 
 
 def _generate_new_password(length: int = 10) -> str:
@@ -89,12 +91,11 @@ def send_auth_otp(db: Session, data: SendOTPRequest):
             "otpExpiresIn": OTP_EXPIRE_MINUTES * 60,
             "resendCountdown": OTP_RESEND_COOLDOWN_SECONDS
         }
-        if not user:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Email này chưa được đăng ký tài khoản"
-            )
-        if not user.password_hash or not user.is_verified:
+        # Luôn trả cùng một thông báo để không lộ email nào đã đăng ký
+        if not user or not user.password_hash or not user.is_verified:
+            return response
+        # Admin khóa: không gửi OTP (khóa do sai mật khẩu thì vẫn được đặt lại mật khẩu)
+        if is_locked(user) and not is_locked_by_failed_logins(user):
             return response
 
     if data.purpose == UNLOCK_ACCOUNT:
@@ -180,6 +181,7 @@ def verify_auth_otp(db: Session, data: VerifyOTPRequest, client: dict | None = N
             )
             send_new_password_email(to_email=user.email, new_password=new_password)
             db.commit()
+            PermissionService.clear_cache(user.user_id)
             return {
                 "success": True,
                 "message": "Tài khoản đã được mở khóa. Mật khẩu mới đã được gửi đến email của bạn, vui lòng kiểm tra email để đăng nhập lại.",
@@ -293,6 +295,7 @@ def reset_password(db: Session, data: ResetPasswordRequest):
         update_user_password(db=db, user=user, password_hash=get_password_hash(data.newPassword))
         revoke_all_user_refresh_tokens(db=db, user_id=user.user_id, revoked_at=datetime.utcnow())
         db.commit()
+        PermissionService.clear_cache(user.user_id)
 
         return {
             "success": True,
@@ -330,6 +333,8 @@ def change_user_password(db: Session, user_id: int, data: ChangePasswordRequest)
         update_user_password(db=db, user=user, password_hash=get_password_hash(data.newPassword))
         revoke_all_user_refresh_tokens(db=db, user_id=user.user_id, revoked_at=datetime.utcnow())
         db.commit()
+        # Access token cũ (mọi thiết bị) hết hiệu lực ngay
+        PermissionService.clear_cache(user.user_id)
 
         return {
             "success": True,

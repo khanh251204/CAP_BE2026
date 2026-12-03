@@ -41,6 +41,16 @@ def cleanup_expired_system_logs(
         ).delete(synchronize_session=False)
 
         db.commit()
+        if (general_deleted + error_deleted) > 0:
+            try:
+                from app.services.websocket_manager import trigger_admin_update
+                trigger_admin_update(
+                    scope="system_logs",
+                    action="logs_cleaned",
+                    detail={"total_deleted": general_deleted + error_deleted},
+                )
+            except Exception:
+                pass
         logger.info(
             f"SystemLog cleanup completed: {general_deleted} general logs, "
             f"{error_deleted} error logs deleted."

@@ -30,14 +30,14 @@ router = APIRouter(
     "",
     response_model=AdminDatasetListResponse,
     summary="Xem danh sách bộ dữ liệu Data Lake",
-    description="Truy vấn danh sách các mẫu dữ liệu trong Data Lake (phân loại RAW, PROCESSED, FEEDBACK, DATASET) có phân trang và bộ lọc.",
+    description="Truy vấn danh sách các mẫu dữ liệu trong Data Lake (3 vùng: RAW, PROCESSED, DATASET) có phân trang và bộ lọc.",
     dependencies=[Depends(require_permission("admin_dataset:read"))],
 )
 def list_dataset(
     page: int = Query(1, ge=1, description="Trang hiện tại (1-based)"),
     limit: int = Query(20, ge=1, le=100, description="Số bản ghi trên trang"),
     search: Optional[str] = Query(None, description="Từ khóa tìm kiếm trong transcript"),
-    data_type: Optional[str] = Query(None, description="Phân loại: RAW, PROCESSED, FEEDBACK, DATASET"),
+    data_type: Optional[str] = Query(None, description="Vùng: RAW, PROCESSED, DATASET (FEEDBACK = lọc mẫu có hiệu chỉnh, giữ tương thích)"),
     source_type: Optional[str] = Query(None, description="Nguồn: VOICE_PIPELINE"),
     intent: Optional[str] = Query(None, description="Lọc theo intent"),
     status: Optional[str] = Query(None, description="Lọc theo trạng thái: SUCCESS, FAILED..."),
@@ -107,7 +107,7 @@ def get_dataset_detail(id: int, db: Session = Depends(get_db)):
     status_code=status.HTTP_201_CREATED,
     response_model=AdminDatasetIngestResponse,
     summary="Ingest bản ghi Voice Processing vào Data Lake",
-    description="Kích hoạt quá trình snapshot lưu trữ bản ghi vào các vùng Raw, Processed, Feedback và Dataset trong Data Lake.",
+    description="Kích hoạt quá trình snapshot lưu trữ bản ghi vào 3 vùng Raw, Processed (kèm hiệu chỉnh) và Dataset trong Data Lake.",
     dependencies=[Depends(require_permission("admin_dataset:manage"))],
 )
 def ingest_voice_record_to_lake(data: DatasetIngestRequest, db: Session = Depends(get_db)):

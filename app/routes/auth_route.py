@@ -142,12 +142,14 @@ def login(
 def google_login(
     request: GoogleLoginRequest,
     response: Response,
+    request_obj: Request,
     db: Session = Depends(get_db)
 ):
     return google_login_controller(
         request=request,
         response=response,
-        db=db
+        db=db,
+        client=client_info(request_obj)
     )
 
 

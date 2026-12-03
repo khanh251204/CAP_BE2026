@@ -3,19 +3,9 @@ from pydantic import BaseModel
 from typing import Optional
 
 from app.controllers.notification_controller import NotificationController
-from app.configs.jwt import authenticate_user, require_permission
+from app.configs.jwt import authenticate_user
 
 router = APIRouter()
-
-
-class NotificationCreateSchema(BaseModel):
-    userId: Optional[str] = "ALL"
-    title: str
-    description: str
-    notificationType: Optional[str] = "SYSTEM"
-    icon: Optional[str] = "alert"
-    iconColor: Optional[str] = "#000000"
-    borderColor: Optional[str] = "#FF0000"
 
 
 # GET
@@ -27,20 +17,6 @@ def get_notifications(
 
     return NotificationController.get_all_notifications(
         user_id=str(user_id)
-    )
-
-
-# CREATE (Yêu cầu quyền admin_notification:manage - 401 nếu chưa login/invalid token, 403 nếu không đủ quyền)
-@router.post(
-    "/notifications",
-    status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_permission("admin_notification:manage"))]
-)
-def create_notification(
-    data: NotificationCreateSchema
-):
-    return NotificationController.create_notification(
-        data.dict()
     )
 
 

@@ -8,11 +8,10 @@ from app.ai.mcp.product.server import server as product_server
 from app.ai.mcp.inventory.server import server as inventory_server
 from app.ai.mcp.debt.server import server as debt_server
 from app.ai.mcp.expense.server import server as expense_server
-from app.ai.mcp.report.server import server as report_server
 
 
 # ============================================================
-# MCP SERVERS
+# MCP SERVERS (Capstone 1: 4 Domain Servers cho 7 Intents)
 # ============================================================
 
 MCP_SERVERS = {
@@ -20,7 +19,6 @@ MCP_SERVERS = {
     "inventory": inventory_server,
     "debt": debt_server,
     "expense": expense_server,
-    "report": report_server,
 }
 
 # tool_name -> server. Danh sách tool cố định lúc khởi động nên chỉ cần dựng 1 lần,

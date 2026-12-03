@@ -244,6 +244,7 @@ class InventoryService:
 
             # Nếu phát sinh nợ nhưng không có nhà cung cấp -> Báo lỗi cần nhà cung cấp để ghi nợ
             if unpaid_amount > 0 and not supplier_id:
+                self.db.rollback()
                 return {
                     "status": "error",
                     "success": False,
@@ -251,6 +252,11 @@ class InventoryService:
                 }
 
             account_id = payload.get("account_id")
+
+            # Khóa trước các dòng sản phẩm theo thứ tự product_id tăng dần để tránh deadlock
+            # khi nhiều phiếu nhập / bán chạy đồng thời trên cùng tập sản phẩm
+            for pid in sorted({item["product_id"] for item in processed_items}):
+                self.repo.lock_product(user_id, pid)
 
             # Lấy intent_id nếu tồn tại trong DB
             intent_obj = self.db.query(Intent).filter(Intent.intent_name.in_(["mua_hang", "nhap_hang"])).first()
@@ -270,6 +276,7 @@ class InventoryService:
             )
 
             # 3. Tạo Transaction Details & Cập nhật biến động Kho
+            running_stock: Dict[int, Decimal] = {}
             for item in processed_items:
                 self.repo.create_transaction_detail(
                     transaction_id=tx.transaction_id,
@@ -281,14 +288,16 @@ class InventoryService:
                     product_name=item.get("product_name"),
                 )
 
-                # Khóa dòng sản phẩm để tồn kho đọc ra không bị lệch khi có giao dịch đồng thời
-                self.repo.lock_product(user_id, item["product_id"])
-                qty_before = self.repo.get_latest_stock(user_id, item["product_id"])
+                pid = item["product_id"]
+                if pid not in running_stock:
+                    running_stock[pid] = self.repo.get_latest_stock(user_id, pid)
+                qty_before = running_stock[pid]
                 qty_after = qty_before + item["quantity"]
+                running_stock[pid] = qty_after
 
                 self.repo.create_inventory_transaction(
                     user_id=user_id,
-                    product_id=item["product_id"],
+                    product_id=pid,
                     transaction_id=tx.transaction_id,
                     type="IN",
                     quantity=item["quantity"],
@@ -297,6 +306,7 @@ class InventoryService:
                     quantity_after=qty_after,
                     note=f"Nhập hàng theo giao dịch #{tx.transaction_id}",
                 )
+                self.db.flush()
 
             # 4. Trừ tiền tài khoản thanh toán
             if account_id and amount_paid > 0:
@@ -363,9 +373,10 @@ class InventoryService:
             processed_items = []
 
             # Khóa theo thứ tự product_id tăng dần để tránh deadlock khi 2 đơn cùng chứa nhiều sản phẩm
-            for item in sorted(items, key=lambda it: it["product_id"]):
-                self.repo.lock_product(user_id, item["product_id"])
+            for pid in sorted({it["product_id"] for it in items}):
+                self.repo.lock_product(user_id, pid)
 
+            running_stock: Dict[int, Decimal] = {}
             for item in items:
                 qty = Decimal(str(item["quantity"]))
                 product_id = item["product_id"]
@@ -394,7 +405,9 @@ class InventoryService:
                     # Lưu đúng cách viết đơn vị trong DB
                     item["unit"] = item["default_unit"]
 
-                current_stock = self.repo.get_latest_stock(user_id, product_id)
+                if product_id not in running_stock:
+                    running_stock[product_id] = self.repo.get_latest_stock(user_id, product_id)
+                current_stock = running_stock[product_id]
                 if policy == STRICT and current_stock < qty:
                     self.db.rollback()
                     return {
@@ -414,6 +427,8 @@ class InventoryService:
                     stock_out_qty = min(qty, max(current_stock, Decimal("0")))
                 else:
                     stock_out_qty = Decimal("0")
+
+                running_stock[product_id] = current_stock - stock_out_qty
 
                 subtotal = qty * price
                 total_amount += subtotal
@@ -473,6 +488,7 @@ class InventoryService:
 
             # Nếu phát sinh nợ nhưng không có khách hàng -> Báo lỗi cần khách hàng để ghi nợ
             if unpaid_amount > 0 and not customer_id:
+                self.db.rollback()
                 return {
                     "status": "error",
                     "success": False,
@@ -526,6 +542,7 @@ class InventoryService:
                     quantity_after=qty_after,
                     note=f"Bán hàng theo giao dịch #{tx.transaction_id}",
                 )
+                self.db.flush()
 
             # 4. Cộng tiền vào Tài khoản thu tiền
             if account_id and amount_paid > 0:
@@ -894,6 +911,7 @@ class InventoryService:
             # 2. Kiểm tra số lượng tồn kho
             qty_before = self.repo.get_latest_stock(user_id, product_id)
             if qty_before < qty:
+                self.db.rollback()
                 return {
                     "status": "error",
                     "success": False,
@@ -1083,6 +1101,23 @@ class InventoryService:
     def nhap_kho(self, user_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
         """Nhập kho đơn thuần (Inventory IN); tạo sản phẩm mới nếu bản nháp đã đánh dấu."""
         return self._run_with_new_products(user_id, self._nhap_kho_impl, payload)
+
+    def get_user_units(self, user_id: int) -> List[str]:
+        """Danh sách đơn vị tính người dùng đang sử dụng trong danh mục sản phẩm."""
+        return self.repo.get_user_units(user_id)
+
+    def lookup_customer_by_name(self, user_id: int, customer_name: str):
+        """Tìm khách hàng của user qua tầng InventoryService (ném AmbiguousMatchError nếu trùng nhiều tên)."""
+        return self.repo.get_customer_by_name(user_id, str(customer_name))
+
+    def lookup_supplier(self, user_id: int, supplier_name: Any = None, supplier_id: Any = None):
+        """Tìm nhà cung cấp theo ID hoặc tên (không tự tạo mới)."""
+        if supplier_id:
+            from app.services.supplier_service import SupplierService
+            return SupplierService.find_supplier(user_id=user_id, db=self.db, supplier_id=int(supplier_id))
+        if supplier_name:
+            return self.repo.get_supplier_by_name(user_id, str(supplier_name))
+        return None
 
     # Alias phương thức
     process_export = sell_goods

@@ -1,12 +1,13 @@
 from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime
+from app.schemas.phone_validator import PartnerPhone
 from app.schemas.debt_schema import SupplierBrief, DebtListItem, PaginationMeta
 
 
 class SupplierCreateRequest(BaseModel):
     supplier_name: str = Field(..., min_length=1, max_length=255, description="Tên nhà cung cấp")
-    phone_number: Optional[str] = Field(None, max_length=20, description="Số điện thoại")
+    phone_number: PartnerPhone = Field(None, max_length=20, description="Số điện thoại")
     email: Optional[str] = Field(None, max_length=255, description="Email")
     address: Optional[str] = Field(None, max_length=255, description="Địa chỉ")
     product_group: Optional[str] = Field(None, max_length=100, description="Nhóm hàng cung cấp")
@@ -16,7 +17,7 @@ class SupplierCreateRequest(BaseModel):
 
 class SupplierUpdateRequest(BaseModel):
     supplier_name: Optional[str] = Field(None, min_length=1, max_length=255, description="Tên nhà cung cấp")
-    phone_number: Optional[str] = Field(None, max_length=20, description="Số điện thoại")
+    phone_number: PartnerPhone = Field(None, max_length=20, description="Số điện thoại")
     email: Optional[str] = Field(None, max_length=255, description="Email")
     address: Optional[str] = Field(None, max_length=255, description="Địa chỉ")
     product_group: Optional[str] = Field(None, max_length=100, description="Nhóm hàng cung cấp")

@@ -60,7 +60,25 @@ class InventoryMovementMixin:
                     "message": "Thiếu thông tin sản phẩm cần nhập kho."
                 }
 
-            product_obj = self.repo.get_product_by_id(user_id=user_id, product_id=product_id)
+            product_obj = (
+                self.repo.lock_product(user_id=user_id, product_id=product_id)
+                if hasattr(self.repo, "lock_product")
+                else self.repo.get_product_by_id(user_id=user_id, product_id=product_id)
+            )
+            if not product_obj:
+                self.db.rollback()
+                return {
+                    "status": "error",
+                    "success": False,
+                    "message": f"Không tìm thấy sản phẩm hoặc sản phẩm không thuộc quyền sở hữu (ID: {product_id})."
+                }
+            if getattr(product_obj, "is_active", True) is False:
+                self.db.rollback()
+                return {
+                    "status": "error",
+                    "success": False,
+                    "message": f"Sản phẩm '{product_obj.product_name}' đã ngừng kinh doanh."
+                }
             unit = payload.get("unit") or (getattr(product_obj, "default_unit", "") if product_obj else "")
             actual_product_name = product_name or (getattr(product_obj, "product_name", "") if product_obj else f"ID {product_id}")
 
@@ -157,12 +175,31 @@ class InventoryMovementMixin:
                     "message": "Thiếu thông tin sản phẩm cần xuất kho."
                 }
 
-            product_obj = self.repo.get_product_by_id(user_id=user_id, product_id=product_id)
+            product_obj = (
+                self.repo.lock_product(user_id=user_id, product_id=product_id)
+                if hasattr(self.repo, "lock_product")
+                else self.repo.get_product_by_id(user_id=user_id, product_id=product_id)
+            )
+            if not product_obj:
+                self.db.rollback()
+                return {
+                    "status": "error",
+                    "success": False,
+                    "message": f"Không tìm thấy sản phẩm hoặc sản phẩm không thuộc quyền sở hữu (ID: {product_id})."
+                }
+            if getattr(product_obj, "is_active", True) is False:
+                self.db.rollback()
+                return {
+                    "status": "error",
+                    "success": False,
+                    "message": f"Sản phẩm '{product_obj.product_name}' đã ngừng kinh doanh."
+                }
             unit = payload.get("unit") or (getattr(product_obj, "default_unit", "") if product_obj else "")
             actual_product_name = product_name or (getattr(product_obj, "product_name", "") if product_obj else f"ID {product_id}")
 
             qty_before = self.repo.get_latest_stock(user_id, product_id)
             if qty_before < qty:
+                self.db.rollback()
                 return {
                     "status": "error",
                     "success": False,

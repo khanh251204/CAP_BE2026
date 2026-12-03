@@ -26,6 +26,22 @@ class CustomerRepository:
         ).first()
 
     @staticmethod
+    def find_by_name_and_user(name: str, user_id: int, db: Session) -> Optional[Customer]:
+        clean = str(name or "").strip()
+        if not clean:
+            return None
+        exact = db.query(Customer).filter(
+            Customer.user_id == user_id,
+            Customer.customer_name == clean,
+        ).first()
+        if exact:
+            return exact
+        return db.query(Customer).filter(
+            Customer.user_id == user_id,
+            Customer.customer_name.ilike(f"%{clean}%"),
+        ).first()
+
+    @staticmethod
     def get_list_by_user(
         user_id: int,
         db: Session,

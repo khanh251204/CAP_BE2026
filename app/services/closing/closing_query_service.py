@@ -1,3 +1,4 @@
+import logging
 from decimal import Decimal
 from typing import Optional, Dict, Any
 from sqlalchemy.orm import Session
@@ -11,7 +12,11 @@ from app.models.intent_model import Intent
 from app.models.category_model import Category
 from app.models.customer_model import Customer
 from app.models.supplier_model import Supplier
-from app.services.closing.closing_guard import count_late_transactions
+from app.services.closing.closing_guard import count_late_transactions, period_params_of
+from app.services.period_service import PeriodService
+from app.services.report_service import ReportService
+
+logger = logging.getLogger(__name__)
 
 
 def _late_info(db, r) -> dict:
@@ -21,6 +26,35 @@ def _late_info(db, r) -> dict:
     except Exception:
         late = 0
     return {"late_transaction_count": late, "needs_reclose": late > 0}
+
+
+def _profit_info(db, r) -> dict:
+    """
+    Giá vốn, lợi nhuận và người chốt của một kỳ (bảng closing_period không lưu sẵn các cột này).
+    Giá vốn chỉ tính trên các giao dịch đã đóng băng trong kỳ, nên không đổi khi có giao dịch ghi sau giờ chốt.
+    """
+    try:
+        p = PeriodService.resolve_period(**period_params_of(r))
+        tx_cogs: Dict[int, Decimal] = {}
+        ReportService.get_product_sales_breakdown(
+            db, r.user_id, p["start_datetime"], p["end_datetime"], tx_cogs_out=tx_cogs
+        )
+        frozen = {
+            row[0] for row in db.query(ClosingTransaction.transaction_id)
+            .filter(ClosingTransaction.closing_id == r.closing_id).all()
+        }
+        cogs = sum((v for k, v in tx_cogs.items() if k in frozen), Decimal("0")).quantize(Decimal("0.01"))
+        # Nhà sản xuất bán hàng chưa có giá vốn theo sản phẩm: lấy tiền nhập trong kỳ (cùng quy tắc với báo cáo)
+        if cogs == 0 and frozen & set(tx_cogs) and ReportService._get_user_business_type(db, r.user_id).upper() == "PRODUCER":
+            cogs = Decimal(str(r.total_purchase or 0))
+        profit = Decimal(str(r.total_sales or 0)) - cogs - Decimal(str(r.total_expense or 0))
+    except Exception as e:
+        logger.warning(f"Không tính được lợi nhuận kỳ chốt {r.closing_id}: {e}")
+        cogs, profit = None, None
+
+    auto = str(r.note or "").startswith("Tự động chốt theo lịch")
+    owner = r.user.full_name if r.user else None
+    return {"cogs": cogs, "profit": profit, "closed_by": "Tự động theo lịch" if auto else owner}
 
 
 class ClosingQueryService:
@@ -71,6 +105,7 @@ class ClosingQueryService:
                 "closed_at": r.closed_at.isoformat() if r.closed_at else "",
                 "created_at": r.created_at.isoformat() if r.created_at else "",
                 "transaction_count": tx_count,
+            **_profit_info(db, r),
             **_late_info(db, r)
             })
 
@@ -124,6 +159,7 @@ class ClosingQueryService:
             "closed_at": r.closed_at.isoformat() if r.closed_at else "",
             "created_at": r.created_at.isoformat() if r.created_at else "",
             "transaction_count": tx_count,
+            **_profit_info(db, r),
             **_late_info(db, r)
         }
 

@@ -157,6 +157,34 @@ def decode_reset_token(token: str) -> dict:
 # 4. FASTAPI AUTHENTICATION & AUTHORIZATION DEPENDENCIES
 # ==============================================================================
 
+def _token_matches_password(payload: dict) -> bool:
+    """
+    Token đăng nhập mang fingerprint mật khẩu ("pwf"); mật khẩu đã đổi thì token cũ hết hiệu lực ngay.
+    Token không có claim này (phát hành trước khi có kiểm tra) vẫn dùng được tới khi hết hạn.
+    """
+    fingerprint = payload.get("pwf")
+    if not fingerprint:
+        return True
+    from app.services.permission_service import PermissionService
+
+    user_id = int(payload["sub"])
+    access = PermissionService.get_user_access(user_id)
+    if access.exists and access.password_fingerprint != fingerprint:
+        # Cache có thể cũ (mật khẩu vừa đổi ở tiến trình khác) -> đọc lại DB trước khi từ chối
+        PermissionService.clear_cache(user_id)
+        access = PermissionService.get_user_access(user_id)
+    return not access.exists or access.password_fingerprint == fingerprint
+
+
+def _ensure_password_unchanged(payload: dict) -> dict:
+    if not _token_matches_password(payload):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Mật khẩu đã được thay đổi. Vui lòng đăng nhập lại."
+        )
+    return payload
+
+
 def authenticate_user(
     request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme)
@@ -177,7 +205,7 @@ def authenticate_user(
             detail="Bạn chưa đăng nhập"
         )
 
-    return decode_access_token(token)
+    return _ensure_password_unchanged(decode_access_token(token))
 
 
 def _load_access(user: dict):
@@ -323,7 +351,7 @@ def get_current_user_id_optional(
             token = credentials.credentials
         if not token:
             return None
-        payload = decode_access_token(token)
+        payload = _ensure_password_unchanged(decode_access_token(token))
         return int(payload["sub"])
     except Exception:
         return None

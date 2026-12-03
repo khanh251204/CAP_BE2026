@@ -137,7 +137,9 @@ class InventoryMutationRepository:
                 Account.account_id == account_id,
                 Account.user_id == user_id,
             )
+            .with_for_update()
             .first()
         )
         if account:
-            account.balance = Decimal(str(account.balance)) + amount
+            account.balance = Decimal(str(account.balance or 0)) + amount
+            account.updated_at = datetime.now()

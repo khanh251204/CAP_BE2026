@@ -34,6 +34,21 @@ def migrate_transaction_detail_schema():
                 except Exception as err:
                     print(f"[Migration] Add column product_name note: {err}")
 
+            # 1b. quantity DECIMAL(15,0) -> DECIMAL(15,2) để lưu số lượng lẻ (0.5 kg, 3.5 kg)
+            #     (giống alembic c4e7a2d9b815; mở rộng kiểu nên không mất dữ liệu)
+            if engine.dialect.name != "sqlite":
+                try:
+                    qty_col = next(
+                        (c for c in inspector.get_columns(target_table) if c["name"].lower() == "quantity"),
+                        None,
+                    )
+                    if qty_col is not None and getattr(qty_col["type"], "scale", None) == 0:
+                        conn.execute(text(
+                            f"ALTER TABLE `{target_table}` MODIFY `quantity` DECIMAL(15,2) NOT NULL;"
+                        ))
+                except Exception as err:
+                    print(f"[Migration] Widen quantity to DECIMAL(15,2) note: {err}")
+
             # 2. Backfill dữ liệu cũ từ bảng Product nếu product_name IS NULL
             try:
                 prod_table = None

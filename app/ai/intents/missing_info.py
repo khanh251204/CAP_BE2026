@@ -80,8 +80,8 @@ def check_required(
 # LLM hay tự điền quantity=1 khi người dùng không nói số lượng
 # (vd "Bán lốc sữa chua 50000, tiền mặt" -> quantity=1). Backend kiểm tra lại trên câu gốc.
 
-# Intent có hàng hóa + số lượng bắt buộc
-QUANTITY_INTENTS = {"ban_hang", "mua_hang", "nhap_hang", "nhap_kho", "xuat_kho", "hang_hong"}
+# Intent có hàng hóa + số lượng bắt buộc (Capstone 1: bán hàng & mua/nhập hàng)
+QUANTITY_INTENTS = {"ban_hang", "mua_hang", "nhap_hang"}
 
 # Số đọc bằng chữ (bước chuẩn hóa không đổi sang chữ số). "vài", "mấy" không phải số lượng cụ thể.
 _NUMBER_WORDS = (
@@ -169,8 +169,8 @@ MONEY_ONLY_INTENTS = {
     "chi_phi", "chi_tien",
     "khach_ghi_no", "ghi_no_khach_hang",
     "thu_no_khach", "thu_no_khach_hang",
-    "ghi_no_nha_cung_cap",
-    "tra_no_nha_cung_cap",
+    "ghi_no_nha_cung_cap", "ghi_no_ncc", "ncc_ghi_no",
+    "tra_no_nha_cung_cap", "thu_no_nha_cung_cap", "tra_no_ncc",
 }
 _AMOUNT_FIELDS = ("price", "amount", "total_price")
 _AMOUNT = re.compile(

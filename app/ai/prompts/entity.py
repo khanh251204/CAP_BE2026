@@ -1,6 +1,9 @@
 # prompts/entity.py
+#
+# Tách thành từng khối để cắt tỉa prompt theo câu nói (prompts/main.py: build_system_prompt).
+# ENTITY_RULES vẫn ghép ĐỦ các khối như trước để code cũ dùng không đổi.
 
-ENTITY_RULES = """
+ENTITY_CORE = """
 # TRÍCH XUẤT THỰC THỂ (ENTITIES)
 
 1. Thực thể sản phẩm & số lượng:
@@ -25,7 +28,6 @@ ENTITY_RULES = """
        "Nhập 500 lốc sữa chua tổng 10 triệu" -> quantity=500, total_price=10000000, price=null.
        "Nhập 5 kí thịt heo giá 300k" -> quantity=5, unit="kg", total_price=300000, price=null.
        "Nhập 5 kí thịt heo giá 30k mỗi kí" -> quantity=5, unit="kg", price=30000, total_price=null.
-       "Nhập 500 lốc sữa chua tổng 10 triệu" -> quantity=500, total_price=10000000, price=null.
      * Nghiệp vụ chỉ có tiền, không có hàng (chi_phi, thu nợ, trả nợ, ghi nợ tiền): số tiền BẮT BUỘC điền vào `price`.
        Câu có nói số tiền thì KHÔNG được để price = null (kể cả số rất lớn; số âm giữ nguyên dấu âm để backend báo lỗi).
        Áp dụng cho MỌI cách nói thu nợ / trả nợ (có hay không có chữ "nợ", số tiền đứng trước hay sau tên người).
@@ -37,16 +39,26 @@ ENTITY_RULES = """
      * `mua_hang` / `nhap_hang`: người bán hàng cho mình ("nhập ... từ X", "mua của X", "lấy hàng của X") LUÔN là
        `supplier`, KHÔNG phải `customer`, dù đã trả hay chưa trả tiền.
    - `date`: Thời gian được nhắc tới (String hoặc null).
-   - `payment`: Hình thức/trạng thái thanh toán ("tiền mặt", "chuyển khoản" hoặc trạng thái công nợ: "PAID", "PARTIAL", "PENDING", null).
+   - `payment`: Hình thức/trạng thái thanh toán ("tiền mặt", "chuyển khoản" hoặc trạng thái công nợ: "PAID", "PARTIAL", "PENDING", null)."""
+
+# Khối trạng thái công nợ của payment
+ENTITY_PAYMENT_STATUS = """
      * "đã trả đủ", "thanh toán rồi" -> "PAID".
      * "trả một phần", "trả bớt" -> "PARTIAL".
-     * "chưa trả", "còn nợ", "ghi nợ", "bán nợ", "bán chịu", "mua chịu", "lấy chịu", "ghi sổ", "thiếu lại", "trả sau" -> "PENDING".
+     * "chưa trả", "còn nợ", "ghi nợ", "bán nợ", "bán chịu", "mua chịu", "lấy chịu", "ghi sổ", "thiếu lại", "trả sau" -> "PENDING"."""
+
+# Luôn gửi: chặn ghi PENDING khi câu không có dấu hiệu nợ
+ENTITY_PAYMENT_GUARD = """
      * Câu KHÔNG có các chữ trên thì KHÔNG được ghi "PENDING" (nhập / bán hàng bình thường -> payment = null
-       hoặc hình thức thanh toán người dùng nói).
+       hoặc hình thức thanh toán người dùng nói)."""
+
+# Khối chi phí
+ENTITY_EXPENSE = """
 
 3. Chi phí (chi_phi):
    - `price`: Số tiền chi, dạng số nguyên VND (Bắt buộc). VD: "Chi 800k tiền vệ sinh" -> price = 800000.
    - `category`: Tên khoản chi ngắn gọn như người dùng nói (String hoặc null), bỏ các từ "thanh toán", "đóng", "chi".
      VD: "Thanh toán tiền điện 1 triệu" -> category="tiền điện"; "Đóng tiền internet 300k" -> category="tiền internet";
-     "Trả lương bảo vệ 4 triệu" -> category="lương bảo vệ". Nghiệp vụ khác -> null.
-"""
+     "Trả lương bảo vệ 4 triệu" -> category="lương bảo vệ". Nghiệp vụ khác -> null."""
+
+ENTITY_RULES = ENTITY_CORE + ENTITY_PAYMENT_STATUS + ENTITY_PAYMENT_GUARD + ENTITY_EXPENSE + "\n"

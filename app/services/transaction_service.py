@@ -77,6 +77,20 @@ INTENT_TYPE_MAPPING = {
 }
 
 
+_SALE_INTENTS = {"ban_hang", "ghi_no_khach_hang", "ghi_no_phai_thu", "khach_ghi_no"}
+
+
+def _assert_not_raw_material_sale(db: Session, user_id: int, product: Product) -> None:
+    """Nguyên liệu của PRODUCER không được bán trực tiếp (cùng quy tắc với luồng giọng nói)."""
+    from app.services.sales_policy import RAW_MATERIAL_BLOCKED, get_sale_stock_policy, get_user_business_type
+
+    policy = get_sale_stock_policy(get_user_business_type(db, user_id), product.product_type)
+    if policy == RAW_MATERIAL_BLOCKED:
+        raise ValueError(
+            f"Sản phẩm '{product.product_name}' là nguyên liệu, không được bán trực tiếp"
+        )
+
+
 def resolve_intent_type(intent_obj: Optional[Intent], intent_name: Optional[str] = None) -> Optional[str]:
     """
     Lấy intent_type từ Intent model theo ERD (INCOME, EXPENSE, DEBT, TRANFER, REFUND, NONE),
@@ -144,121 +158,131 @@ class TransactionService:
             if not category:
                 raise ValueError(f"Không tìm thấy Category với id {category_id}")
 
-        # 3. Kiểm tra account_id nếu được truyền
+        # 3. Kiểm tra account_id nếu được truyền (khóa dòng để tránh race condition khi cập nhật số dư)
         account = None
         if account_id is not None:
-            account = db.query(Account).filter(
-                Account.account_id == account_id,
-                Account.user_id == user_id
-            ).first()
+            account = (
+                db.query(Account)
+                .filter(
+                    Account.account_id == account_id,
+                    Account.user_id == user_id
+                )
+                .with_for_update()
+                .first()
+            )
             if not account:
+                db.rollback()
                 raise ValueError(f"Không tìm thấy Account với id {account_id}")
 
-        # 4. Kiểm tra customer_id nếu được truyền
-        customer_id = request.customer_id
-        if customer_id is not None:
-            customer = db.query(Customer).filter(
-                Customer.customer_id == customer_id,
-                Customer.user_id == user_id
-            ).first()
-            if not customer:
-                raise ValueError(f"Không tìm thấy Customer với id {customer_id}")
-
-        # 5. Kiểm tra supplier_id nếu được truyền
-        supplier_id = request.supplier_id
-        if supplier_id is not None:
-            supplier = db.query(Supplier).filter(
-                Supplier.supplier_id == supplier_id,
-                Supplier.user_id == user_id
-            ).first()
-            if not supplier:
-                raise ValueError(f"Không tìm thấy Supplier với id {supplier_id}")
-
-        # 6. Tính toán total_amount
-        total_amount = Decimal(str(request.total_amount or 0))
-        calculated_detail_total = Decimal("0.00")
-
-        # Chuẩn hóa payment_status theo ERD: 'PAID', 'PARTIAL', 'PENDING'
-        payment_status_valid = {"PAID", "PARTIAL", "PENDING"}
-        raw_payment_status = (request.payment_status or "").upper().strip()
-        if raw_payment_status in payment_status_valid:
-            payment_status = raw_payment_status
-        else:
-            payment_status = "PAID" if account_id is not None else "PENDING"
-
-        # Chuẩn hóa input_method theo ERD: 'VOICE', 'MANUAL'
-        if getattr(request, "voice_id", None):
-            input_method = "VOICE"
-        else:
-            raw_input_method = (request.input_method or "MANUAL").upper().strip()
-            input_method = raw_input_method if raw_input_method in {"VOICE", "MANUAL"} else "MANUAL"
-
-        transaction_date = request.transaction_date or datetime.now()
-
-        # 7. Khởi tạo Transaction
-        new_transaction = Transaction(
-            user_id=user_id,
-            intent_id=intent_id,
-            category_id=category_id,
-            account_id=account_id,
-            customer_id=customer_id,
-            supplier_id=supplier_id,
-            total_amount=total_amount,
-            payment_status=payment_status,
-            input_method=input_method,
-            input_text=request.input_text or request.text or "",
-            note=request.note,
-            transaction_date=transaction_date,
-            created_at=datetime.now(),
-            updated_at=datetime.now()
-        )
-
-        db.add(new_transaction)
-        db.flush()
-
-        # 8. Xử lý danh sách chi tiết (Transaction_Detail) nếu có
-        saved_details = []
-        if request.details:
-            for item in request.details:
-                prod = db.query(Product).filter(
-                    Product.product_id == item.product_id,
-                    Product.user_id == user_id
+        try:
+            # 4. Kiểm tra customer_id nếu được truyền
+            customer_id = request.customer_id
+            if customer_id is not None:
+                customer = db.query(Customer).filter(
+                    Customer.customer_id == customer_id,
+                    Customer.user_id == user_id
                 ).first()
-                if not prod:
-                    raise ValueError(f"Không tìm thấy sản phẩm với id {item.product_id}")
+                if not customer:
+                    raise ValueError(f"Không tìm thấy Customer với id {customer_id}")
 
-                qty = Decimal(str(item.quantity))
-                u_price = Decimal(str(item.unit_price))
-                subtotal = Decimal(str(item.subtotal)) if item.subtotal is not None else (qty * u_price)
-                calculated_detail_total += subtotal
+            # 5. Kiểm tra supplier_id nếu được truyền
+            supplier_id = request.supplier_id
+            if supplier_id is not None:
+                supplier = db.query(Supplier).filter(
+                    Supplier.supplier_id == supplier_id,
+                    Supplier.user_id == user_id
+                ).first()
+                if not supplier:
+                    raise ValueError(f"Không tìm thấy Supplier với id {supplier_id}")
 
-                detail = TransactionDetail(
-                    transaction_id=new_transaction.transaction_id,
-                    product_id=prod.product_id,
-                    product_name=item.product_name or prod.product_name,
-                    quantity=qty,
-                    unit=item.unit or prod.default_unit or "cái",
-                    unit_price=u_price,
-                    subtotal=subtotal
-                )
-                db.add(detail)
-                saved_details.append(detail)
+            # 6. Tính toán total_amount
+            total_amount = Decimal(str(request.total_amount or 0))
+            calculated_detail_total = Decimal("0.00")
 
+            # Chuẩn hóa payment_status theo ERD: 'PAID', 'PARTIAL', 'PENDING'
+            payment_status_valid = {"PAID", "PARTIAL", "PENDING"}
+            raw_payment_status = (request.payment_status or "").upper().strip()
+            if raw_payment_status in payment_status_valid:
+                payment_status = raw_payment_status
+            else:
+                payment_status = "PAID" if account_id is not None else "PENDING"
+
+            # Chuẩn hóa input_method theo ERD: 'VOICE', 'MANUAL'
+            if getattr(request, "voice_id", None):
+                input_method = "VOICE"
+            else:
+                raw_input_method = (request.input_method or "MANUAL").upper().strip()
+                input_method = raw_input_method if raw_input_method in {"VOICE", "MANUAL"} else "MANUAL"
+
+            transaction_date = request.transaction_date or datetime.now()
+
+            # 7. Khởi tạo Transaction
+            new_transaction = Transaction(
+                user_id=user_id,
+                intent_id=intent_id,
+                category_id=category_id,
+                account_id=account_id,
+                customer_id=customer_id,
+                supplier_id=supplier_id,
+                total_amount=total_amount,
+                payment_status=payment_status,
+                input_method=input_method,
+                input_text=request.input_text or request.text or "",
+                note=request.note,
+                transaction_date=transaction_date,
+                created_at=datetime.now(),
+                updated_at=datetime.now()
+            )
+
+            db.add(new_transaction)
             db.flush()
 
-            # Nếu total_amount ban đầu bằng 0 thì cập nhật theo tổng details
-            if total_amount == 0 and calculated_detail_total > 0:
-                total_amount = calculated_detail_total
-                new_transaction.total_amount = total_amount
+            # 8. Xử lý danh sách chi tiết (Transaction_Detail) nếu có
+            saved_details = []
+            if request.details:
+                for item in request.details:
+                    prod = db.query(Product).filter(
+                        Product.product_id == item.product_id,
+                        Product.user_id == user_id
+                    ).first()
+                    if not prod:
+                        raise ValueError(f"Không tìm thấy sản phẩm với id {item.product_id}")
+                    if intent and intent.intent_name in _SALE_INTENTS:
+                        _assert_not_raw_material_sale(db, user_id, prod)
 
-        # 9. Cập nhật số dư tài khoản nếu đã thanh toán (PAID) và có account
-        if account and payment_status == "PAID":
-            if category:
-                if category.category_type == "INCOME":
-                    account.balance += total_amount
-                elif category.category_type == "EXPENSE":
-                    account.balance -= total_amount
-        try:
+                    qty = Decimal(str(item.quantity))
+                    u_price = Decimal(str(item.unit_price))
+                    subtotal = Decimal(str(item.subtotal)) if item.subtotal is not None else (qty * u_price)
+                    calculated_detail_total += subtotal
+
+                    detail = TransactionDetail(
+                        transaction_id=new_transaction.transaction_id,
+                        product_id=prod.product_id,
+                        product_name=item.product_name or prod.product_name,
+                        quantity=qty,
+                        unit=item.unit or prod.default_unit or "cái",
+                        unit_price=u_price,
+                        subtotal=subtotal
+                    )
+                    db.add(detail)
+                    saved_details.append(detail)
+
+                db.flush()
+
+                # Nếu total_amount ban đầu bằng 0 thì cập nhật theo tổng details
+                if total_amount == 0 and calculated_detail_total > 0:
+                    total_amount = calculated_detail_total
+                    new_transaction.total_amount = total_amount
+
+            # 9. Cập nhật số dư tài khoản nếu đã thanh toán (PAID) và có account
+            if account and payment_status == "PAID":
+                if category:
+                    curr_bal = Decimal(str(account.balance or 0))
+                    if category.category_type == "INCOME":
+                        account.balance = curr_bal + total_amount
+                    elif category.category_type == "EXPENSE":
+                        account.balance = curr_bal - total_amount
+
             db.commit()
             db.refresh(new_transaction)
         except SQLAlchemyError as exc:
@@ -270,6 +294,9 @@ class TransactionService:
                 detail={"error": str(exc), "error_type": type(exc).__name__, "user_id": user_id},
                 user_id=user_id,
             )
+            raise
+        except Exception:
+            db.rollback()
             raise
 
         intent_name = intent.intent_name if intent else None
@@ -561,6 +588,9 @@ class TransactionService:
                     raise ValueError(f"Số tiền thu nợ ({total_amount}) vượt quá số nợ ({current_debt.remaining_debt})")
 
             elif not db_customer:
+                # TC_TX03_024: ghi nợ nhập tay phải gắn đúng khách hàng đã có (tên gõ nhầm sẽ sinh khoản nợ sai)
+                if groq_intent in RECEIVABLE_DEBT_INTENTS and str(input_method or "").upper().strip() != "VOICE":
+                    raise ValueError(f"Khách hàng '{customer_name}' không tồn tại. Vui lòng tạo khách hàng trước khi ghi nợ")
                 db_customer = get_or_create_customer_by_name(db, user_id, str(customer_name))
 
             customer_id = db_customer.customer_id
@@ -598,6 +628,9 @@ class TransactionService:
                     raise ValueError(f"Số tiền trả nợ ({total_amount}) vượt quá số nợ ({current_debt.remaining_debt})")
 
             elif not db_supplier:
+                # TC_TX03_048: ghi nợ nhập tay phải gắn đúng nhà cung cấp đã có
+                if groq_intent in PAYABLE_DEBT_INTENTS and str(input_method or "").upper().strip() != "VOICE":
+                    raise ValueError(f"Nhà cung cấp '{supplier_name}' không tồn tại. Vui lòng tạo nhà cung cấp trước khi ghi nợ")
                 db_supplier = get_or_create_supplier_by_name(db, user_id, str(supplier_name))
 
             supplier_id = db_supplier.supplier_id
@@ -660,6 +693,8 @@ class TransactionService:
                 )
                 product.updated_at = datetime.now()
             else:
+                if groq_intent in _SALE_INTENTS:
+                    _assert_not_raw_material_sale(db, user_id, product)
                 # TC_TX03_010 & TC_TX03_035: Đơn vị tính gửi lên phải khớp với đơn vị tính đã lưu của sản phẩm
                 ALL_ITEM_INTENTS = (
                     "ban_hang", "ghi_no_khach_hang", "ghi_no_phai_thu",
@@ -1204,29 +1239,31 @@ class TransactionService:
         from app.models.debt_payment_model import DebtPayment
         from app.models.voice_record_model import VoiceRecord
 
-        # 1. Tìm giao dịch
+        # 1. Tìm giao dịch kèm khóa dòng (chống xóa kép / hoàn tiền kép khi 2 request chạy đồng thời)
         tx = (
             db.query(Transaction)
             .filter(
                 Transaction.transaction_id == transaction_id,
                 Transaction.user_id == user_id
             )
+            .with_for_update()
             .first()
         )
         if not tx:
+            db.rollback()
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Không tìm thấy giao dịch #{transaction_id} hoặc bạn không có quyền xóa"
             )
 
-        # 2. Kiểm tra kỳ chốt sổ: thuộc kỳ CLOSED (snapshot hoặc theo ngày) -> 409.
-        #    Kỳ đã mở lại (OPEN / REOPENED) thì xoá bình thường.
+        # 2. Kiểm tra kỳ chốt sổ & điều kiện phiếu nhập chưa xuất bán (nếu lỗi phải rollback để nhả khóa tx)
         from app.services.closing.closing_guard import assert_transaction_editable
-        assert_transaction_editable(db, tx, "xoá")
-
-        # 2b. Phiếu nhập kho: hàng của lần nhập này đã bán / xuất sau đó thì không cho xoá
-        #     (xoá sẽ làm tồn kho âm và sai giá vốn FIFO của các đơn bán đã ghi) -> 409.
-        TransactionService._assert_inbound_not_consumed(db, user_id, tx.transaction_id)
+        try:
+            assert_transaction_editable(db, tx, "xoá")
+            TransactionService._assert_inbound_not_consumed(db, user_id, tx.transaction_id)
+        except HTTPException:
+            db.rollback()
+            raise
 
         try:
             # 3. Hoàn lại tác động phụ (Side effects rollback)
@@ -1240,6 +1277,15 @@ class TransactionService:
                 )
                 .all()
             )
+            if inv_txs:
+                inv_pids = sorted({inv.product_id for inv in inv_txs if inv.product_id is not None})
+                if inv_pids:
+                    (
+                        db.query(Product)
+                        .filter(Product.user_id == user_id, Product.product_id.in_(inv_pids))
+                        .with_for_update()
+                        .all()
+                    )
             for inv in inv_txs:
                 # Tìm các biến động kho sau giao dịch này của cùng sản phẩm để cập nhật lại chuỗi số dư kho
                 subsequent_invs = (
@@ -1249,6 +1295,7 @@ class TransactionService:
                         InventoryTransaction.product_id == inv.product_id,
                         InventoryTransaction.inventory_transaction_id > inv.inventory_transaction_id
                     )
+                    .with_for_update()
                     .all()
                 )
                 # Nếu giao dịch bị xóa là xuất kho (OUT), tồn kho cần được cộng trả lại
@@ -1272,6 +1319,7 @@ class TransactionService:
                         Account.account_id == tx.account_id,
                         Account.user_id == user_id
                     )
+                    .with_for_update()
                     .first()
                 )
                 if account:
@@ -1289,9 +1337,9 @@ class TransactionService:
                         is_expense = True
 
                     if is_income:
-                        account.balance = Decimal(str(account.balance)) - amount_to_revert
+                        account.balance = Decimal(str(account.balance or 0)) - amount_to_revert
                     elif is_expense:
-                        account.balance = Decimal(str(account.balance)) + amount_to_revert
+                        account.balance = Decimal(str(account.balance or 0)) + amount_to_revert
 
             # C. Hoàn lại CÔNG NỢ (Debt & DebtPayment)
             # TH1: Giao dịch này tạo ra một khoản nợ (Debt)
@@ -1301,6 +1349,7 @@ class TransactionService:
                     Debt.transaction_id == tx.transaction_id,
                     Debt.user_id == user_id
                 )
+                .with_for_update()
                 .all()
             )
             for d in created_debts:
@@ -1317,7 +1366,12 @@ class TransactionService:
                 .all()
             )
             for dp in debt_payments:
-                parent_debt = db.query(Debt).filter(Debt.debt_id == dp.debt_id).first()
+                parent_debt = (
+                    db.query(Debt)
+                    .filter(Debt.debt_id == dp.debt_id, Debt.user_id == user_id)
+                    .with_for_update()
+                    .first()
+                )
                 if parent_debt:
                     parent_debt.remaining_debt = Decimal(str(parent_debt.remaining_debt)) + Decimal(str(dp.amount))
                     if parent_debt.remaining_debt >= parent_debt.original_amount:

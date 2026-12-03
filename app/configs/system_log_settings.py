@@ -47,9 +47,7 @@ FEATURES: List[Tuple[str, str, str, Tuple[str, ...]]] = [
     ("admin_transaction", "Giao dịch", "admin", ("/admin/transactions",)),
     ("admin_voice", "Giọng nói & kết quả AI", "admin", ("/admin/voice-records", "/admin/voice-corrections")),
     ("admin_dataset", "Dữ liệu huấn luyện (dataset)", "admin", ("/admin/datasets",)),
-    ("admin_notification", "Thông báo", "admin", ("/admin/notifications",)),
     ("admin_rbac", "Phân quyền (vai trò, quyền)", "admin", ("/admin/rbac",)),
-    ("admin_closing", "Chốt sổ", "admin", ("/admin/closing",)),
     ("admin_system_log", "System Logs (cài đặt)", "admin", ("/admin/system-logs",)),
     ("admin", "Quản trị khác", "admin", ("/admin",)),
     # --- Ứng dụng mobile
@@ -197,7 +195,17 @@ def save_levels(patch: Dict[str, str], updated_by: Optional[int] = None) -> Dict
                    "updated_by": updated_by}, f, ensure_ascii=False, indent=2)
     os.replace(tmp, path)
     _refresh(force=True)
-    return describe()
+    res = describe()
+    try:
+        from app.services.websocket_manager import trigger_admin_update
+        trigger_admin_update(
+            scope="system_logs",
+            action="settings_updated",
+            detail={"updated_by": updated_by, "changed": list(clean.keys())},
+        )
+    except Exception:
+        pass
+    return res
 
 
 def reset_levels() -> Dict[str, object]:
@@ -207,7 +215,13 @@ def reset_levels() -> Dict[str, object]:
     except FileNotFoundError:
         pass
     _refresh(force=True)
-    return describe()
+    res = describe()
+    try:
+        from app.services.websocket_manager import trigger_admin_update
+        trigger_admin_update(scope="system_logs", action="settings_reset", detail={})
+    except Exception:
+        pass
+    return res
 
 
 def set_levels(levels: Optional[Dict[str, str]] = None) -> None:

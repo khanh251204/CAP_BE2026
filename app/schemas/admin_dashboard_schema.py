@@ -22,11 +22,19 @@ class AdminDashboardPeriod(BaseModel):
 class AdminSystemSummary(BaseModel):
     total_users: int = Field(0, description="Tổng số người dùng toàn hệ thống")
     active_users: Optional[int] = Field(None, description="Số người dùng đang hoạt động (đã xác thực, không bị khóa)")
+    locked_users: int = Field(0, description="Số người dùng đang bị khóa tài khoản")
+    unverified_users: int = Field(0, description="Số người dùng chưa xác thực email")
+    total_products: int = Field(0, description="Tổng số sản phẩm trên toàn hệ thống")
+    active_products: int = Field(0, description="Số sản phẩm đang kinh doanh (is_active = True)")
     total_transactions: int = Field(0, description="Tổng số giao dịch đã phát sinh")
+    voice_transactions: int = Field(0, description="Số giao dịch ghi nhận qua giọng nói (VOICE)")
+    manual_transactions: int = Field(0, description="Số giao dịch nhập tay / biểu mẫu nhanh (MANUAL)")
     total_voice_processing: int = Field(0, description="Tổng số lượt xử lý giọng nói")
     successful_voice_processing: int = Field(0, description="Số lượt xử lý giọng nói thành công")
     failed_voice_processing: int = Field(0, description="Số lượt xử lý giọng nói thất bại")
     pending_review_voice_processing: int = Field(0, description="Số lượt giọng nói đang chờ duyệt/xử lý")
+    total_roles: int = Field(0, description="Tổng số vai trò phân quyền (RBAC)")
+    error_logs_24h: int = Field(0, description="Số bản ghi SystemLog mức ERROR trong 24 giờ gần nhất")
 
 
 class AdminVoiceProcessingSummary(BaseModel):
@@ -59,8 +67,10 @@ class AdminActivityTrendItem(BaseModel):
 
 class AdminDatasetSummary(BaseModel):
     voice_records: int = Field(0, description="Tổng số bản ghi voice records")
+    raw_records: int = Field(0, description="Số bản ghi vùng Raw (có audio)")
+    processed_records: int = Field(0, description="Số bản ghi vùng Processed (có transcript hoặc LLM output)")
     dataset_records: int = Field(0, description="Số bản ghi đạt chuẩn dataset (thành công, có transcript)")
-    corrections: int = Field(0, description="Số bản ghi có chỉnh sửa / feedback")
+    corrections: int = Field(0, description="Số bản ghi có chỉnh sửa / feedback từ người dùng (User_Correction)")
     evaluation_records: Optional[int] = Field(None, description="Số bản ghi evaluation (nếu có)")
 
 

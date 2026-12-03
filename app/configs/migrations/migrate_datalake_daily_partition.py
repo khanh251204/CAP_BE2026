@@ -16,7 +16,8 @@ def migrate_datalake():
         os.path.join(BASE_DIR, "raw", "voice"),
         os.path.join(BASE_DIR, "processed", "ai_result"),
         os.path.join(BASE_DIR, "dataset"),
-        os.path.join(BASE_DIR, "feedback", "correction"),
+        os.path.join(BASE_DIR, "processed", "correction"),
+        os.path.join(BASE_DIR, "feedback", "correction"),  # dữ liệu cũ trước khi gộp 3 vùng
     ]
 
     # Bản đồ intent & entities chuẩn hóa cho các mẫu thiếu

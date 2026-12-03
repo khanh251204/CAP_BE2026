@@ -1,7 +1,5 @@
-import os
 from typing import List, Dict, Any
 from fastapi import APIRouter, Depends, status
-from fastapi.responses import FileResponse, HTMLResponse
 from sqlalchemy.orm import Session
 
 from app.configs.database import get_db
@@ -21,30 +19,6 @@ router = APIRouter(
     tags=["Admin - Role & Permission (RBAC)"],
     dependencies=[Depends(require_admin_area)]
 )
-
-# Trang giao diện tĩnh: công khai để hiển thị được form đăng nhập.
-# Trang không chứa dữ liệu; mọi dữ liệu được tải qua các API bên dưới (đều yêu cầu quyền).
-ui_router = APIRouter(prefix="/admin/rbac", tags=["Admin - Role & Permission (RBAC)"])
-
-
-@ui_router.get(
-    "/ui",
-    response_class=HTMLResponse,
-    summary="Giao diện Web Admin RBAC Dashboard",
-    include_in_schema=True
-)
-def get_rbac_dashboard_ui():
-    """Phục vụ trực tiếp giao diện Web quản trị Ma trận phân quyền RBAC."""
-    file_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "admin_rbac.html")
-    if os.path.exists(file_path):
-        return FileResponse(file_path, headers={
-            # Trang quản trị: không cho nhúng iframe (chống clickjacking), không cache
-            "X-Frame-Options": "DENY",
-            "Content-Security-Policy": "frame-ancestors 'none'",
-            "Cache-Control": "no-store",
-        })
-    return HTMLResponse("<h3>Giao diện đang được cập nhật</h3>")
-
 
 @router.get(
     "/roles",

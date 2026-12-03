@@ -201,37 +201,8 @@ class ProductService:
                         f"[CẢNH BÁO] Đổi default_unit từ '{product.default_unit}' sang '{new_unit}' cho #{product_id} khi còn tồn kho {current_stock}"
                     )
 
-        # Đổi tên -> cập nhật tên trên các dòng giao dịch CHƯA chốt sổ (giá giữ nguyên giá thực tế lúc bán / nhập).
-        # Ghi chung một commit với việc cập nhật sản phẩm (repo.update_product commit).
-        if "product_name" in data and data["product_name"] != product.product_name:
-            ProductService._sync_name_to_open_transactions(db, user_id, product.product_id, data["product_name"])
-
+        # Đổi tên / giá KHÔNG sửa giao dịch cũ: Transaction_Detail giữ tên, đơn vị, đơn giá lúc giao dịch.
         return repo.update_product(db, product, data)
-
-    @staticmethod
-    def _sync_name_to_open_transactions(db: Session, user_id: int, product_id: int, new_name: str) -> int:
-        """Đổi product_name trên Transaction_Detail của sản phẩm, bỏ qua giao dịch thuộc kỳ đã chốt (CLOSED)."""
-        from app.models.transaction_model import Transaction
-        from app.models.transactionDetail_model import TransactionDetail
-        from app.services.closing.closing_guard import closed_periods_for_transactions
-
-        rows = (
-            db.query(TransactionDetail, Transaction)
-            .join(Transaction, Transaction.transaction_id == TransactionDetail.transaction_id)
-            .filter(TransactionDetail.product_id == product_id, Transaction.user_id == user_id)
-            .all()
-        )
-        if not rows:
-            return 0
-        txs = {tx.transaction_id: tx for _, tx in rows}
-        closed = closed_periods_for_transactions(db, user_id, list(txs.values()))
-        changed = 0
-        for detail, tx in rows:
-            if tx.transaction_id in closed or detail.product_name == new_name:
-                continue
-            detail.product_name = new_name
-            changed += 1
-        return changed
 
     @staticmethod
     def delete_product(product_id: int, user_id: int, db: Session):

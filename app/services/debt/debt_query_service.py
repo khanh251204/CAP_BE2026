@@ -29,6 +29,33 @@ class DebtQueryMixin:
         return DebtRepository.get_summary_by_user(user_id=user_id, db=db)
 
     @staticmethod
+    def get_debt_for_user(debt_id: int, user_id: int, db: Session, direction: Optional[str] = None):
+        return DebtRepository.get_debt_by_id_and_user(
+            debt_id=int(debt_id),
+            user_id=user_id,
+            db=db,
+            direction=direction,
+        )
+
+    @staticmethod
+    def get_open_customer_debts(customer_id: int, user_id: int, db: Session):
+        return DebtRepository.get_open_debts_by_customer_and_user(
+            db=db,
+            customer_id=customer_id,
+            user_id=user_id,
+            direction="RECEIVABLE",
+        )
+
+    @staticmethod
+    def get_open_supplier_debts(supplier_id: int, user_id: int, db: Session):
+        return DebtRepository.get_open_debts_by_supplier_and_user(
+            db=db,
+            supplier_id=supplier_id,
+            user_id=user_id,
+            direction="PAYABLE",
+        )
+
+    @staticmethod
     def get_debts_paginated(
         user_id: int,
         db: Session,

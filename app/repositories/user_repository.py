@@ -172,6 +172,8 @@ def update_user_profile(
                 db.add(new_store)
                 db.flush()
                 user.store_id = new_store.store_id
+                # Gắn quan hệ ngay để địa chỉ gửi kèm trong cùng lần lưu được ghi vào cửa hàng mới
+                user.store_rel = new_store
     if business_type is not None:
         user.business_type = business_type.strip().upper() if business_type else None
         if user.store_rel and user.business_type:

@@ -2,9 +2,9 @@ from typing import Any
 from decimal import Decimal
 
 from app.configs.database import get_db_session
-from app.models.customer_model import Customer
 from app.services.account_service import AccountService
-from app.repositories.debt_repository import DebtRepository
+from app.services.customer_service import CustomerService
+from app.services.debt_service import DebtService
 from app.ai.intents.missing_info import first_value
 from .validator import validate
 from .payload import build_payload
@@ -86,15 +86,12 @@ class ThuNoKhachHandler:
 
         db = get_db_session()
         try:
-            # 1. Tìm customer_id nếu chưa có
+            # 1. Tìm customer_id qua CustomerService nếu chưa có
             if not customer_id:
-                db_customer = (
-                    db.query(Customer)
-                    .filter(
-                        Customer.user_id == user_id,
-                        Customer.customer_name.ilike(f"%{customer_name}%")
-                    )
-                    .first()
+                db_customer = CustomerService.find_customer_by_name(
+                    user_id=user_id,
+                    name=str(customer_name),
+                    db=db,
                 )
                 if not db_customer:
                     return {
@@ -124,13 +121,13 @@ class ThuNoKhachHandler:
             account_id = account.account_id
             account_name = account.account_name
 
-            # 3. Kiểm tra công nợ đang mở
+            # 3. Kiểm tra công nợ đang mở qua DebtService
             if debt_id:
-                debt = DebtRepository.get_debt_by_id_and_user(
+                debt = DebtService.get_debt_for_user(
                     debt_id=int(debt_id),
                     user_id=user_id,
                     db=db,
-                    direction="RECEIVABLE"
+                    direction="RECEIVABLE",
                 )
                 if not debt:
                     return {
@@ -151,11 +148,10 @@ class ThuNoKhachHandler:
                         "message": f"Số tiền thu ({amount:,.0f}đ) vượt quá số nợ còn lại ({float(rem):,.0f}đ) của khoản nợ #{debt_id}."
                     }
             else:
-                open_debts = DebtRepository.get_open_debts_by_customer_and_user(
-                    db=db,
+                open_debts = DebtService.get_open_customer_debts(
                     customer_id=customer_id,
                     user_id=user_id,
-                    direction="RECEIVABLE",
+                    db=db,
                 )
                 if not open_debts:
                     return {

@@ -1,0 +1,54 @@
+# ==============================================================================
+# .dockerignore — Bảo mật & tối ưu dung lượng Docker image cho VoiceCashBook BE
+# ==============================================================================
+
+# 1. Tuyệt đối không đóng gói secrets / khóa chứng thực vào layer image
+.env
+.env.*
+firebase-service-account.json
+deploy/nginx/certs/*.pem
+deploy/nginx/certs/*.key
+
+# 2. Môi trường ảo, cache Python & lịch sử Git
+.git/
+.gitignore
+.versionsync/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+
+# 3. Dữ liệu runtime, log, Data Lake (đã mount qua Docker volumes)
+logs/
+runtime/
+data_lake/
+
+# 4. File huấn luyện mô hình nặng, benchmark, đồ thị phân tích & tài liệu nội bộ
+*.zip
+*.safetensors
+finetune*/
+fineturn*/
+deploy/vllm-4b/
+ai_benchmark*/
+ocr_benchmark/
+evaluation/
+graphify-out/
+.graphifyignore
+
+# 5. Bộ kiểm thử & cấu hình IDE / AI Agents
+tests/
+test_api/
+docs/
+.vscode/
+.idea/
+.agents/
+.claude/
+.gemini/
+AGENTS.md
+GEMINI.md
+CLAUDE.md
+STATUS.md
+RUN.md

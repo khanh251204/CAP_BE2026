@@ -38,6 +38,9 @@ class ClosingPeriodResponse(BaseModel):
     total_receivable: Decimal
     total_payable: Decimal
     total_inventory_value: Optional[Decimal] = Decimal("0.00")
+    cogs: Optional[Decimal] = None
+    profit: Optional[Decimal] = None
+    closed_by: Optional[str] = None
     status: str
     note: Optional[str] = None
     closed_at: str

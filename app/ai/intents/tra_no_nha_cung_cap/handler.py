@@ -2,9 +2,9 @@ from typing import Any
 from decimal import Decimal
 
 from app.configs.database import get_db_session
-from app.models.supplier_model import Supplier
 from app.services.account_service import AccountService
-from app.repositories.debt_repository import DebtRepository
+from app.services.supplier_service import SupplierService
+from app.services.debt_service import DebtService
 from app.ai.intents.missing_info import first_value, is_not_positive
 from .validator import validate
 from .payload import build_payload
@@ -87,15 +87,12 @@ class TraNoNhaCungCapHandler:
 
         db = get_db_session()
         try:
-            # 1. Tìm supplier_id nếu chưa có
+            # 1. Tìm supplier_id qua SupplierService nếu chưa có
             if not supplier_id:
-                db_supplier = (
-                    db.query(Supplier)
-                    .filter(
-                        Supplier.user_id == user_id,
-                        Supplier.supplier_name.ilike(f"%{supplier_name}%")
-                    )
-                    .first()
+                db_supplier = SupplierService.find_supplier(
+                    user_id=user_id,
+                    db=db,
+                    name=str(supplier_name),
                 )
                 if not db_supplier:
                     return {
@@ -125,13 +122,13 @@ class TraNoNhaCungCapHandler:
             account_id = account.account_id
             account_name = account.account_name
 
-            # 3. Kiểm tra công nợ PAYABLE đang mở
+            # 3. Kiểm tra công nợ PAYABLE đang mở qua DebtService
             if debt_id:
-                debt = DebtRepository.get_debt_by_id_and_user(
+                debt = DebtService.get_debt_for_user(
                     debt_id=int(debt_id),
                     user_id=user_id,
                     db=db,
-                    direction="PAYABLE"
+                    direction="PAYABLE",
                 )
                 if not debt:
                     return {
@@ -166,11 +163,10 @@ class TraNoNhaCungCapHandler:
                             "message": f"Số tiền trả ({amount:,.0f}đ) vượt quá số nợ còn lại ({float(rem):,.0f}đ) của khoản nợ #{debt_id}."
                         }
             else:
-                open_debts = DebtRepository.get_open_debts_by_supplier_and_user(
-                    db=db,
+                open_debts = DebtService.get_open_supplier_debts(
                     supplier_id=supplier_id,
                     user_id=user_id,
-                    direction="PAYABLE",
+                    db=db,
                 )
                 if not open_debts:
                     return {

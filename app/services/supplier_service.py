@@ -96,6 +96,19 @@ class SupplierService:
         }
 
     @staticmethod
+    def find_supplier(
+        user_id: int,
+        db: Session,
+        supplier_id: Optional[int] = None,
+        name: Optional[str] = None,
+    ) -> Optional[Supplier]:
+        if supplier_id:
+            return SupplierRepository.get_by_id_and_user(supplier_id=int(supplier_id), user_id=user_id, db=db)
+        if name:
+            return SupplierRepository.find_by_name_and_user(name=name, user_id=user_id, db=db)
+        return None
+
+    @staticmethod
     def get_supplier_detail(
         supplier_id: int,
         user_id: int,

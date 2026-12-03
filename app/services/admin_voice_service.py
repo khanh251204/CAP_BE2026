@@ -275,11 +275,6 @@ class AdminVoiceService:
         )
 
     @classmethod
-    def get_voice_ai_result(cls, db: Session, voice_id: int) -> AdminVoiceAiResultResponse:
-        from app.services.admin_voice_ai_service import AdminVoiceAiService
-        return AdminVoiceAiService.get_ai_result(db=db, voice_id=voice_id)
-
-    @classmethod
     def get_audio_file_path(
         cls,
         db: Session,

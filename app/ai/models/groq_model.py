@@ -41,6 +41,7 @@ class GroqModel(ModelProvider):
         prediction = {"intent": "khac", "entities": {}}
         input_tokens = None
         output_tokens = None
+        system_prompt = self.system_prompt_for(text)
 
         try:
             response = self.groq.call(
@@ -49,7 +50,7 @@ class GroqModel(ModelProvider):
                     temperature=self.temperature,
                     response_format={"type": "json_object"},
                     messages=[
-                        {"role": "system", "content": self.system_prompt},
+                        {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_prompt}
                     ]
                 )

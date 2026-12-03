@@ -190,6 +190,7 @@ class NotificationRepository:
         if not doc.exists:
             return {
                 "success": False,
+                "code": "NOT_FOUND",
                 "message": "Không tìm thấy thông báo"
             }
 

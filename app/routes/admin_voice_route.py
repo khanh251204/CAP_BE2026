@@ -11,13 +11,9 @@ from app.configs.jwt import require_permission, require_admin_area
 from app.schemas.admin_voice_schema import (
     AdminVoiceListResponse,
     AdminVoiceDetailResponse,
-    AdminVoiceAiResultResponse,
-    AdminUserCorrectionListResponse,
-    AdminUserCorrectionItem,
     AdminVoicePagination,
 )
 from app.services.admin_voice_service import AdminVoiceService
-from app.services.user_correction_service import UserCorrectionService
 
 router = APIRouter(
     prefix="/admin",
@@ -62,53 +58,6 @@ def list_voice_processing(
 
 
 @router.get(
-    "/voice-corrections",
-    response_model=AdminUserCorrectionListResponse,
-    summary="Danh sách hiệu chỉnh người dùng (Human-in-the-Loop)",
-    description="Truy xuất danh sách bản ghi người dùng đã xác nhận hoặc chỉnh sửa kết quả AI, phục vụ đánh giá (Evaluation) và cải tiến mô hình.",
-    dependencies=[Depends(require_permission("admin_voice:read"))],
-)
-def list_user_corrections(
-    page: int = Query(1, ge=1, description="Trang hiện tại"),
-    limit: int = Query(20, ge=1, le=100, description="Số lượng bản ghi trên một trang"),
-    user_id: Optional[int] = Query(None, description="Lọc theo ID người dùng"),
-    correction_type: Optional[str] = Query(None, description="Lọc theo loại hiệu chỉnh"),
-    db: Session = Depends(get_db)
-):
-    items, total = UserCorrectionService.list_corrections(
-        db=db,
-        page=page,
-        limit=limit,
-        user_id=user_id,
-        correction_type=correction_type
-    )
-    total_pages = math.ceil(total / limit) if total > 0 else 0
-    return AdminUserCorrectionListResponse(
-        items=[
-            AdminUserCorrectionItem(
-                id=c.id,
-                user_id=c.user_id,
-                voice_record_id=c.voice_record_id,
-                transaction_id=c.transaction_id,
-                correction_type=c.correction_type,
-                original_ai_result=c.original_ai_result or {},
-                corrected_result=c.corrected_result or {},
-                diff=c.diff or {},
-                extra_metadata=c.extra_metadata,
-                created_at=c.created_at
-            )
-            for c in items
-        ],
-        pagination=AdminVoicePagination(
-            page=page,
-            limit=limit,
-            total=total,
-            total_pages=total_pages
-        )
-    )
-
-
-@router.get(
     "/voice-records/{id}",
 
     response_model=AdminVoiceDetailResponse,
@@ -121,20 +70,6 @@ def get_voice_processing_detail(
     db: Session = Depends(get_db)
 ):
     return AdminVoiceService.get_voice_record_detail(db=db, voice_id=id)
-
-
-@router.get(
-    "/voice-records/{id}/ai-result",
-    response_model=AdminVoiceAiResultResponse,
-    summary="Xem kết quả AI của bản ghi xử lý voice",
-    description="Xem kết quả AI đã xử lý từ một Voice Record: transcript, intent, entities, confidence thực tế, validation, user correction, transaction và processing metadata.",
-    dependencies=[Depends(require_permission("admin_voice:read"))],
-)
-def get_voice_ai_result(
-    id: int,
-    db: Session = Depends(get_db)
-):
-    return AdminVoiceService.get_voice_ai_result(db=db, voice_id=id)
 
 
 @router.get(

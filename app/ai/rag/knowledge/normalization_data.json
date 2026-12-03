@@ -1,12 +1,5 @@
 [
   {
-    "term": "cân",
-    "normalized": "kg",
-    "type": "unit",
-    "region": "all",
-    "confidence": 1.0
-  },
-  {
     "term": "kí",
     "normalized": "kg",
     "type": "unit",

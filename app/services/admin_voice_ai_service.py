@@ -112,7 +112,7 @@ class AdminVoiceAiService:
         return None
 
     @classmethod
-    def get_ai_result(cls, db: Session, voice_id: int) -> AdminVoiceAiResultResponse:
+    def get_ai_result(cls, db: Session, voice_id: int, allow_empty: bool = False) -> AdminVoiceAiResultResponse:
         row = AdminVoiceRepository.get_voice_record_by_id(db, voice_id)
         if not row:
             raise HTTPException(
@@ -130,7 +130,7 @@ class AdminVoiceAiService:
             or intent_name
             or (llm_data and (llm_data.get("intent") or llm_data.get("entities") or llm_data.get("text")))
         )
-        if not has_ai_data:
+        if not has_ai_data and not allow_empty:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Không tìm thấy kết quả AI cho bản ghi giọng nói này"

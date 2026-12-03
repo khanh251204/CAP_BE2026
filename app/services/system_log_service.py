@@ -96,6 +96,21 @@ def _persist_log_entry(log_data: dict):
         )
         db.add(entry)
         db.commit()
+        try:
+            from app.services.websocket_manager import trigger_admin_update
+            trigger_admin_update(
+                scope="system_logs",
+                action="log_event",
+                detail={
+                    "level": entry.level,
+                    "step": resolved_step,
+                    "api_path": entry.api_path,
+                    "status_code": entry.status_code,
+                    "user_id": entry.user_id,
+                },
+            )
+        except Exception:
+            pass
     except Exception as e:
         logger.warning(f"[SystemLogService] Failed to persist log entry: {e}")
         if db:

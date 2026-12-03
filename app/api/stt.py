@@ -32,6 +32,35 @@ router = APIRouter(tags=["Speech to Text"])
 MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024  # 25 MB
 pipeline = AudioPipeline()
 
+# Giữ tham chiếu tới task nền để không bị garbage-collect giữa chừng
+_background_tasks: set = set()
+
+
+def _upload_audio_and_attach(content: bytes, filename: str, voice_id: Optional[int]) -> None:
+    """Upload audio gốc lên Cloudinary, rồi gắn audio_url vào Voice_Record và ghi lại Data Lake."""
+    try:
+        from app.services.cloudinary_service import upload_voice_audio
+        c_res = upload_voice_audio(content, filename)
+        audio_url = c_res.get("secure_url") or c_res.get("url")
+    except Exception as ce:
+        logger.warning(f"Lỗi khi upload Cloudinary cho STT: {ce}")
+        return
+    if not audio_url or not voice_id:
+        return
+    try:
+        from app.services.voice_record_service import update_voice_record_audio_url
+        update_voice_record_audio_url(voice_id=voice_id, audio_url=audio_url)
+    except Exception as e:
+        logger.warning(f"Lỗi khi gắn audio_url cho Voice_Record {voice_id}: {e}")
+
+
+def _schedule_audio_upload(content: bytes, filename: str, voice_id: Optional[int]) -> None:
+    task = asyncio.get_running_loop().create_task(
+        asyncio.to_thread(_upload_audio_and_attach, content, filename, voice_id)
+    )
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+
 
 async def _run_stt_pipeline(
     file: UploadFile,
@@ -95,29 +124,34 @@ async def _run_stt_pipeline(
     processed_wav_path: Optional[str] = None
 
     try:
-        # 3. Chạy qua Audio Preprocessing Pipeline (Decode -> Denoise -> VAD -> Speaker Verification)
+        # 3. Tiền xử lý: 1 lần FFmpeg (pipe) -> WebRTC VAD trong bộ nhớ -> WAV bytes
         preprocess_start = time.time()
-        processed_wav_path = await asyncio.to_thread(
-            pipeline.process,
-            original_temp_path
-        )
+        wav_bytes = await asyncio.to_thread(pipeline.process_to_wav_bytes, original_temp_path, user_id)
         preprocess_time = time.time() - preprocess_start
-        logger.info(f"Audio preprocessing completed in {preprocess_time:.3f}s")
 
-        # 4. Gửi file WAV đã lọc sạch tới Transcription Service
+        # 4. Gửi WAV đã lọc khoảng lặng tới dịch vụ STT (Groq nhận thẳng bytes, không ghi file)
         stt_start = time.time()
-        transcribed_text = await asyncio.to_thread(
-            transcribe_func,
-            processed_wav_path
-        )
+        transcribe_bytes = getattr(transcribe_func, "__self__", None)
+        transcribe_bytes = getattr(transcribe_bytes, "transcribe_bytes", None)
+        if callable(transcribe_bytes):
+            transcribed_text = await asyncio.to_thread(transcribe_bytes, wav_bytes, "audio.wav")
+        else:
+            with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as wav_file:
+                wav_file.write(wav_bytes)
+                processed_wav_path = wav_file.name
+            transcribed_text = await asyncio.to_thread(transcribe_func, processed_wav_path)
         stt_latency = time.time() - stt_start
-        total_time = time.time() - start_time
-        logger.info(f"{service_name} transcription completed in {stt_latency:.3f}s. Total pipeline time: {total_time:.3f}s")
+        logger.info(
+            f"{service_name} STT: preprocess={preprocess_time * 1000:.0f}ms, "
+            f"stt={stt_latency * 1000:.0f}ms, total={(time.time() - start_time) * 1000:.0f}ms"
+        )
 
-        # 5. Phân tích LLM trích xuất Intent và Thực thể
+        # 5. Phân tích LLM: TẮT mặc định. Mobile luôn gọi /agent/messages ngay sau bước này và
+        #    route đó ghi đè intent/llm_output của Voice_Record, nên gọi LLM ở đây là gọi 2 lần.
+        #    Bật lại bằng STT_PREANALYZE=true nếu client cần llm_output ngay trong response STT.
         llm_output: Optional[dict] = None
         extracted_intent: Optional[str] = None
-        if transcribed_text:
+        if transcribed_text and os.getenv("STT_PREANALYZE", "false").strip().lower() in ("1", "true", "yes", "on"):
             try:
                 llm_output = await asyncio.to_thread(groq_service.analyze_transaction, transcribed_text)
                 if isinstance(llm_output, dict):
@@ -125,24 +159,18 @@ async def _run_stt_pipeline(
             except Exception as le:
                 logger.warning(f"Lỗi khi phân tích LLM cho transcript: {le}")
 
-        # 6. Upload Cloudinary và tạo Voice_Record trong cơ sở dữ liệu (theo erd_new.md, trừ confidence)
+        # 6. Tạo Voice_Record ngay (chưa có audio_url); upload Cloudinary chạy nền sau khi trả response
         audio_url: Optional[str] = None
         voice_id: Optional[int] = None
-        try:
-            from app.services.cloudinary_service import upload_voice_audio
-            c_res = await asyncio.to_thread(upload_voice_audio, content, filename)
-            audio_url = c_res.get("secure_url") or c_res.get("url")
-        except Exception as ce:
-            logger.warning(f"Lỗi khi upload Cloudinary cho STT: {ce}")
-
         if db is not None:
             try:
                 from app.services.voice_record_service import create_voice_record
                 total_time = time.time() - start_time
-                record = create_voice_record(
+                record = await asyncio.to_thread(
+                    create_voice_record,
                     db=db,
                     user_id=user_id,
-                    audio_url=audio_url,
+                    audio_url=None,
                     transcript=transcribed_text,
                     intent=extracted_intent,
                     llm_output=llm_output,
@@ -153,6 +181,8 @@ async def _run_stt_pipeline(
                 voice_id = record.voice_id
             except Exception as dbe:
                 logger.warning(f"Lỗi khi lưu Voice_Record: {dbe}")
+
+        _schedule_audio_upload(content, filename, voice_id)
 
         return {
             "success": True,
@@ -245,6 +275,26 @@ async def _run_stt_pipeline(
         )
 
     except Exception as e:
+        # Dịch vụ STT quá thời gian (STT_TIMEOUT_SECONDS): báo dễ hiểu, không lộ lỗi kỹ thuật
+        if isinstance(e, TimeoutError) or "timeout" in type(e).__name__.lower() or "timed out" in str(e).lower():
+            logger.warning(f"{service_name} STT quá thời gian: {e}")
+            log_event(
+                level="ERROR",
+                step="STT",
+                message=f"{service_name}: STT quá thời gian",
+                detail={"service": service_name, "code": "STT_TIMEOUT", "error": str(e)},
+                user_id=user_id,
+                status_code=504,
+                api_path="/api/v1/speech/transcriptions"
+            )
+            return JSONResponse(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                content={
+                    "success": False,
+                    "code": "STT_TIMEOUT",
+                    "message": "Nhận dạng giọng nói mất quá nhiều thời gian. Vui lòng thử lại hoặc nhập bằng tay."
+                }
+            )
         logger.error(f"Lỗi không xác định khi xử lý {service_name} STT: {e}", exc_info=True)
         log_event(
             level="ERROR",

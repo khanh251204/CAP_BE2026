@@ -99,12 +99,12 @@ def _should_skip_logging(request: Request) -> bool:
     if clean_path in EXCLUDED_PATHS or path in EXCLUDED_PATHS:
         return True
 
-    # 4. Bỏ qua chính endpoint admin system-logs để tránh vòng lặp ghi log
-    if "/admin/system-logs" in clean_path or "/admin/system_logs" in clean_path:
+    # 4. Bỏ qua chính endpoint admin system-logs và kênh SSE realtime để tránh vòng lặp ghi log
+    if "/admin/system-logs" in clean_path or "/admin/system_logs" in clean_path or "/admin/realtime" in clean_path:
         return True
 
-    # 5. Bỏ qua WebSocket route reports
-    if "/reports/ws" in clean_path:
+    # 5. Bỏ qua WebSocket routes (reports, closing, admin)
+    if "/reports/ws" in clean_path or "/ws/" in clean_path or clean_path.endswith("/ws"):
         return True
 
     # 6. Bỏ qua root và health checks
@@ -201,8 +201,82 @@ def resolve_log_step(api_path: str = None, current_step: str = None) -> str:
     return "OTHER"
 
 
+# Các endpoint POST chỉ đọc/xem trước, tạo bản nháp trong phiên hoặc đảo token nội bộ, không làm thay đổi dữ liệu quản trị
+_NON_MUTATING_WRITE_SUFFIXES = (
+    "/closing-periods/preview",
+    "/auth/refresh",
+    "/agent/form-drafts",
+)
+
+
+def resolve_admin_scope_for_path(api_path: Optional[str]) -> Optional[str]:
+    """Ánh xạ đường dẫn API sang phân hệ Admin v1 (None nếu chỉ thuộc Mobile và không có màn hình trên Admin v1)."""
+    p = (api_path or "").lower().rstrip("/")
+    if p.startswith("/api/v1"):
+        p = p[7:]
+
+    # 1. Đường dẫn Admin v1 trực tiếp (8 phân hệ)
+    if p.startswith("/admin/users"):
+        return "users"
+    if p.startswith("/admin/products"):
+        return "products"
+    if p.startswith("/admin/transactions"):
+        return "transactions"
+    if p.startswith(("/admin/voice-records", "/admin/voice-corrections", "/admin/voice")):
+        return "voice"
+    if p.startswith("/admin/datasets"):
+        return "datasets"
+    if p.startswith("/admin/rbac"):
+        return "rbac"
+    if p.startswith(("/admin/system-logs", "/admin/system_logs")):
+        return "system_logs"
+    if p.startswith("/admin/dashboard"):
+        return "dashboard"
+
+    # 2. Đường dẫn Mobile chỉ dùng riêng trên Mobile (Thông báo & Chốt sổ không có trên Admin v1)
+    if p.startswith(("/notifications", "/closing-periods", "/closing-reports", "/closing-settings")):
+        return None
+
+    # 3. Đường dẫn Mobile / Core phát sinh thay đổi dữ liệu hiển thị trên Admin v1
+    if p.startswith(("/auth", "/users")):
+        return "users"
+    if p.startswith(("/products", "/inventory")):
+        return "products"
+    if p.startswith(("/transactions", "/sales", "/purchases", "/debts", "/customers", "/suppliers")):
+        return "transactions"
+    if p.startswith(("/speech", "/agent")):
+        return "voice"
+    return "all"
+
+
+def _notify_admin_on_http_write(
+    method: str,
+    path: str,
+    status_code: int,
+    user_id: Optional[int] = None,
+):
+    """Đẩy sự kiện realtime cho Admin sau mọi thao tác ghi thành công có liên quan tới Admin v1."""
+    if method not in ("POST", "PUT", "PATCH", "DELETE") or status_code >= 400:
+        return
+    clean_lower = (path or "").lower().rstrip("/")
+    if any(clean_lower.endswith(sfx) for sfx in _NON_MUTATING_WRITE_SUFFIXES):
+        return
+    try:
+        from app.services.websocket_manager import trigger_admin_update
+        scope = resolve_admin_scope_for_path(path)
+        if scope is None:
+            return
+        trigger_admin_update(
+            scope=scope,
+            action=f"http_{method.lower()}",
+            detail={"path": path, "method": method, "status_code": status_code, "user_id": user_id},
+        )
+    except Exception:
+        pass
+
+
 def _write_log_to_db_sync(log_data: dict):
-    """Ghi bản ghi SystemLog vào DB một cách an toàn và độc lập."""
+    """Ghi bản ghi SystemLog vào DB một cách an toàn và độc lập, sau đó đẩy realtime cho Admin."""
     db = None
     try:
         from app.configs.database import get_db_session
@@ -225,6 +299,23 @@ def _write_log_to_db_sync(log_data: dict):
         )
         db.add(log_entry)
         db.commit()
+        try:
+            from app.services.websocket_manager import trigger_admin_update
+            trigger_admin_update(
+                scope="system_logs",
+                action="request_logged",
+                detail={
+                    "level": log_entry.level,
+                    "step": resolved_step,
+                    "api_path": log_entry.api_path,
+                    "http_method": log_entry.http_method,
+                    "status_code": log_entry.status_code,
+                    "duration_ms": log_entry.duration_ms,
+                    "user_id": log_entry.user_id,
+                },
+            )
+        except Exception:
+            pass
     except Exception as e:
         logger.warning(f"[SystemLogMiddleware] Failed to write log: {e}")
         if db:
@@ -255,13 +346,21 @@ class SystemLogMiddleware(BaseHTTPMiddleware):
 
         # Bỏ qua log nếu đường dẫn/method thuộc danh sách loại trừ, hoặc chức năng đang tắt (vd admin)
         if _should_skip_logging(request) or log_settings.is_off(feature):
+            response_skip: Optional[Response] = None
             try:
-                response = await call_next(request)
-                response.headers["X-Request-ID"] = req_id
-                return response
+                response_skip = await call_next(request)
+                response_skip.headers["X-Request-ID"] = req_id
+                return response_skip
             finally:
                 current_log_feature_var.reset(feature_ctx)
                 current_request_id_var.reset(token_ctx)
+                if response_skip is not None and request.scope.get("type") == "http":
+                    _notify_admin_on_http_write(
+                        method=request.method,
+                        path=path,
+                        status_code=response_skip.status_code,
+                        user_id=_extract_user_id_safe(request) if request.method in ("POST", "PUT", "PATCH", "DELETE") else None,
+                    )
 
         start_time = time.time()
         method = request.method
@@ -367,3 +466,9 @@ class SystemLogMiddleware(BaseHTTPMiddleware):
 
             current_log_feature_var.reset(feature_ctx)
             current_request_id_var.reset(token_ctx)
+            _notify_admin_on_http_write(
+                method=method,
+                path=path,
+                status_code=status_code,
+                user_id=user_id,
+            )
