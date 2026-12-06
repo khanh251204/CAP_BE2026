@@ -30,7 +30,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
 COPY . .
 
 # Ensure runtime directories exist with appropriate ownership
-RUN mkdir -p /app/logs /app/data_lake && \
+RUN mkdir -p /app/logs /app/data_lake /app/runtime && \
     chown -R appuser:appuser /app && \
     chmod +x /app/docker-entrypoint.sh
 

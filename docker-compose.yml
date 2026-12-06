@@ -19,6 +19,8 @@ services:
       - ENVIRONMENT=${ENVIRONMENT:-production}
       - CORS_ORIGINS=${CORS_ORIGINS:-https://admin.example.com}
       - REDIS_URL=${REDIS_URL:-}
+      # Server dùng TiDB Cloud; ép tidb để .env (DB_MODE=local trên máy dev) không làm container nối vào localhost
+      - DB_MODE=${DB_MODE_DEPLOY:-tidb}
       # Tin header X-Forwarded-* từ Nginx (API không mở ra ngoài nên chỉ Nginx gọi được)
       - FORWARDED_ALLOW_IPS=*
       - JWT_COOKIE_SECURE=true
@@ -26,6 +28,9 @@ services:
     volumes:
       - app_logs:/app/logs
       - app_data_lake:/app/data_lake
+      - app_runtime:/app/runtime
+      # Khóa Firebase (FCM) không đóng gói vào image, mount từ máy chủ
+      - ./firebase-service-account.json:/app/firebase-service-account.json:ro
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
@@ -51,4 +56,5 @@ services:
 volumes:
   app_logs:
   app_data_lake:
+  app_runtime:
   certbot_www:
