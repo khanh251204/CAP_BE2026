@@ -80,6 +80,10 @@ class DebtQueryMixin:
         )
         total_pages = (total + limit - 1) // limit if total > 0 else 0
 
+        # Khoản nợ có giao dịch đã nằm trong số liệu chốt -> app khoá sửa / xoá
+        from app.services.closing.closing_guard import closed_periods_for_transactions
+        closed_map = closed_periods_for_transactions(db, user_id, [d.transaction for d in debts])
+
         items = []
         for debt in debts:
             orig = float(debt.original_amount) if debt.original_amount is not None else 0.0
@@ -150,6 +154,7 @@ class DebtQueryMixin:
                 "remaining_debt": rem,
                 "status": str(debt.status),
                 "transaction": tx_info,
+                "is_closed": debt.transaction_id in closed_map,
                 "created_at": debt.created_at,
                 "updated_at": debt.updated_at,
                 "customer_id": debt.customer_id,

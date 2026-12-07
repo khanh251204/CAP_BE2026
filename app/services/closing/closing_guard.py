@@ -92,77 +92,63 @@ def assert_date_open(db: Session, user_id: int, when: Union[date, datetime, None
 def find_transaction_closed_period(
     db: Session,
     user_id: int,
-    transaction_id: Optional[int],
-    tx_date: Union[date, datetime, None],
+    transaction_id: int,
 ) -> Optional[ClosingPeriod]:
     """
-    Kỳ CLOSED của user chứa giao dịch: theo snapshot (ClosingTransaction) hoặc theo ngày giao dịch.
-    Kỳ OPEN / REOPENED (đã mở lại) không tính. Giao dịch không có ngày chỉ xét theo snapshot.
+    Kỳ CLOSED của user có giao dịch trong số liệu đã chốt (snapshot ClosingTransaction).
+
+    Không xét theo ngày: giao dịch ghi SAU giờ chốt chưa nằm trong số liệu nên vẫn sửa / xoá
+    được, đến khi người dùng "Chốt lại". Kỳ OPEN / REOPENED (đã mở lại) không tính.
     """
     from app.models.closing_transaction_model import ClosingTransaction
 
     with db.no_autoflush:
-        if transaction_id is not None:
-            linked = (
-                db.query(ClosingPeriod)
-                .join(ClosingTransaction, ClosingTransaction.closing_id == ClosingPeriod.closing_id)
-                .filter(
-                    ClosingTransaction.transaction_id == transaction_id,
-                    ClosingPeriod.user_id == user_id,
-                    ClosingPeriod.status == "CLOSED",
-                )
-                .all()
+        linked = (
+            db.query(ClosingPeriod)
+            .join(ClosingTransaction, ClosingTransaction.closing_id == ClosingPeriod.closing_id)
+            .filter(
+                ClosingTransaction.transaction_id == transaction_id,
+                ClosingPeriod.user_id == user_id,
+                ClosingPeriod.status == "CLOSED",
             )
-            if linked:
-                return max(linked, key=lambda cp: _TYPE_RANK.get(cp.period_type, 0))
-        if tx_date is None:
-            return None
-        return find_closed_period(db, user_id, tx_date)
+            .all()
+        )
+    if not linked:
+        return None
+    return max(linked, key=lambda cp: _TYPE_RANK.get(cp.period_type, 0))
 
 
 def closed_periods_for_transactions(db: Session, user_id: int, transactions) -> dict:
     """
-    Bản gộp của find_transaction_closed_period cho danh sách giao dịch (2 truy vấn cho cả trang).
+    Bản gộp của find_transaction_closed_period cho danh sách giao dịch (1 truy vấn cho cả trang).
     Trả về {transaction_id: ClosingPeriod CLOSED}; giao dịch không bị khoá thì không có trong dict.
     """
     from app.models.closing_transaction_model import ClosingTransaction
 
-    txs = [t for t in transactions if t is not None]
-    if not txs:
+    tx_ids = [t.transaction_id for t in transactions if t is not None]
+    if not tx_ids:
         return {}
-    closed = (
-        db.query(ClosingPeriod)
-        .filter(ClosingPeriod.user_id == user_id, ClosingPeriod.status == "CLOSED")
-        .all()
-    )
-    if not closed:
-        return {}
-    by_id = {cp.closing_id: cp for cp in closed}
-    links: dict = {}
-    for tx_id, closing_id in (
-        db.query(ClosingTransaction.transaction_id, ClosingTransaction.closing_id)
+    rows = (
+        db.query(ClosingTransaction.transaction_id, ClosingPeriod)
+        .join(ClosingPeriod, ClosingPeriod.closing_id == ClosingTransaction.closing_id)
         .filter(
-            ClosingTransaction.transaction_id.in_([t.transaction_id for t in txs]),
-            ClosingTransaction.closing_id.in_(list(by_id)),
+            ClosingTransaction.transaction_id.in_(tx_ids),
+            ClosingPeriod.user_id == user_id,
+            ClosingPeriod.status == "CLOSED",
         )
         .all()
-    ):
-        links.setdefault(tx_id, []).append(by_id[closing_id])
-
-    result = {}
-    for t in txs:
-        candidates = list(links.get(t.transaction_id, []))
-        if t.transaction_date is not None:
-            d = _to_date(t.transaction_date)
-            candidates += [cp for cp in closed if cp.period_start <= d <= cp.period_end]
-        if candidates:
-            result[t.transaction_id] = max(candidates, key=lambda cp: _TYPE_RANK.get(cp.period_type, 0))
+    )
+    result: dict = {}
+    for tx_id, cp in rows:
+        current = result.get(tx_id)
+        if current is None or _TYPE_RANK.get(cp.period_type, 0) > _TYPE_RANK.get(current.period_type, 0):
+            result[tx_id] = cp
     return result
 
 
 def assert_transaction_editable(db: Session, tx, action: str) -> None:
-    """Chặn sửa / xoá giao dịch thuộc kỳ đã chốt (409). `action`: 'sửa' hoặc 'xoá'."""
-    closed = find_transaction_closed_period(db, tx.user_id, tx.transaction_id, tx.transaction_date)
+    """Chặn sửa / xoá giao dịch đã nằm trong số liệu chốt (409). `action`: 'sửa' hoặc 'xoá'."""
+    closed = find_transaction_closed_period(db, tx.user_id, tx.transaction_id)
     if closed:
         raise ClosedPeriodError(
             f"Giao dịch thuộc kỳ {period_label(closed)} {PERIOD_CLOSED_MARKER} nên không thể {action}. "

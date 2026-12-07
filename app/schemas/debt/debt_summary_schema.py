@@ -81,6 +81,7 @@ class DebtListItem(BaseModel):
     remaining_debt: float
     status: str
     transaction: Optional[DebtTransactionResponse] = None
+    is_closed: bool = Field(False, description="Giao dịch của khoản nợ đã nằm trong số liệu chốt sổ")
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 

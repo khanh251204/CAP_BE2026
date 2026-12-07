@@ -17,12 +17,12 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models.debt_model import Debt
+from app.utils.reminder_window import CHECK_EVERY_SECONDS, START_HOUR, should_run, vn_now
 
 logger = logging.getLogger(__name__)
 
 AFTER_DAYS = int(os.getenv("DEBT_REMINDER_AFTER_DAYS", "7"))
 COOLDOWN_DAYS = int(os.getenv("DEBT_REMINDER_COOLDOWN_DAYS", "3"))
-INTERVAL_SECONDS = int(os.getenv("DEBT_REMINDER_INTERVAL_SECONDS", "86400"))
 
 
 def _vnd(value) -> str:
@@ -121,7 +121,7 @@ class DebtReminderService:
 
 
 class DebtReminderScheduler:
-    """Chạy nền 1 lần/ngày (DEBT_REMINDER_INTERVAL_SECONDS). Tắt bằng DEBT_REMINDER_ENABLED=false."""
+    """Chạy nền 1 lần/ngày, trong giờ cho phép (utils/reminder_window). Tắt bằng DEBT_REMINDER_ENABLED=false."""
 
     _is_running = False
     _task = None
@@ -132,7 +132,7 @@ class DebtReminderScheduler:
             return
         cls._is_running = True
         cls._task = asyncio.create_task(cls._loop())
-        logger.info(f"[DebtReminderScheduler] Started (interval {INTERVAL_SECONDS}s, sau {AFTER_DAYS} ngày)")
+        logger.info(f"[DebtReminderScheduler] Started (từ {START_HOUR}h mỗi ngày, nợ quá {AFTER_DAYS} ngày)")
 
     @classmethod
     def stop(cls):
@@ -143,15 +143,19 @@ class DebtReminderScheduler:
     @classmethod
     async def _loop(cls):
         await asyncio.sleep(90)
+        last_run = None
         while cls._is_running:
             try:
-                await asyncio.to_thread(cls._job)
+                now = vn_now()
+                if should_run(now, last_run):
+                    await asyncio.to_thread(cls._job)
+                    last_run = now.date()
             except asyncio.CancelledError:
                 break
             except Exception as e:
                 logger.error(f"[DebtReminderScheduler] Loop error: {e}", exc_info=True)
             try:
-                await asyncio.sleep(INTERVAL_SECONDS)
+                await asyncio.sleep(CHECK_EVERY_SECONDS)
             except asyncio.CancelledError:
                 break
 

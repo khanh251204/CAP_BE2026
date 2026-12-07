@@ -52,6 +52,22 @@ class FCMService:
             return False
 
     @classmethod
+    def unregister_all_user_tokens(cls, user_id: str | int) -> int:
+        """
+        Gỡ MỌI máy của tài khoản, gọi khi thu hồi toàn bộ phiên (đổi / đặt lại mật khẩu,
+        admin khóa) để máy đã bị đăng xuất thôi nhận push. Không ném lỗi.
+        """
+        try:
+            count = 0
+            for doc in db.collection("user_fcm_tokens").where("userId", "==", str(user_id)).stream():
+                doc.reference.delete()
+                count += 1
+            return count
+        except Exception as e:
+            logger.warning(f"[FCM] Không thể gỡ token của user {user_id}: {e}")
+            return 0
+
+    @classmethod
     def get_all_tokens(cls) -> List[str]:
         """Lấy FCM token của mọi thiết bị đã đăng ký (bỏ trùng)."""
         tokens: List[str] = []

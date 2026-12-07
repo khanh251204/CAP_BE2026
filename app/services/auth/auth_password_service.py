@@ -1,9 +1,8 @@
 import secrets
-from datetime import datetime, timedelta
+from datetime import datetime
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.models.otp_model import OTPCode
 from app.configs.jwt import (
     create_reset_token,
     decode_reset_token,
@@ -21,6 +20,7 @@ from app.repositories.user_repository import (
     update_user_password,
 )
 from app.repositories.refresh_token_repository import revoke_all_user_refresh_tokens
+from app.services.fcm_service import FCMService
 from app.schemas.auth_schema import (
     SendOTPRequest,
     VerifyOTPRequest,
@@ -188,6 +188,7 @@ def verify_auth_otp(db: Session, data: VerifyOTPRequest, client: dict | None = N
             )
             send_new_password_email(to_email=user.email, new_password=new_password)
             db.commit()
+            FCMService.unregister_all_user_tokens(user.user_id)
             PermissionService.clear_cache(user.user_id)
             return {
                 "success": True,
@@ -256,40 +257,25 @@ def reset_password(db: Session, data: ResetPasswordRequest):
                             detail="Reset token không hợp lệ hoặc đã được sử dụng"
                         )
         except HTTPException:
-            if not data.email:
+            # Token sai chỉ bỏ qua được khi có kèm mã OTP (được kiểm tra bên dưới)
+            if not (data.email and data.otp):
                 raise
             user = None
 
-    if not user and data.email:
-        clean_email = normalize_email(data.email)
-        user = get_user_by_email(db, clean_email)
-        if not user:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy tài khoản với email này")
-
-        if data.otp:
-            verify_otp(db, user=user, code=data.otp, purpose=FORGOT_PASSWORD)
-        else:
-            recent_otp = (
-                db.query(OTPCode)
-                .filter(
-                    OTPCode.email == clean_email,
-                    OTPCode.purpose == FORGOT_PASSWORD,
-                    OTPCode.is_used == True,
-                    OTPCode.created_at >= datetime.utcnow() - timedelta(minutes=15)
-                )
-                .order_by(OTPCode.otp_id.desc())
-                .first()
-            )
-            if not recent_otp:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Vui lòng xác thực mã OTP trước khi đặt lại mật khẩu"
-                )
+    # Chỉ biết email thì KHÔNG đổi được mật khẩu: cần reset token hợp lệ hoặc mã OTP còn hiệu lực.
+    # (OTP "đã dùng" không chứng minh gì: gửi lại mã cũng đánh dấu mã cũ là đã dùng.)
+    if not user and data.email and data.otp:
+        found_user = get_user_by_email(db, normalize_email(data.email))
+        if not found_user:
+            # Cùng câu trả lời với mã sai để không lộ email nào đã đăng ký
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Mã OTP không hợp lệ hoặc đã hết hạn")
+        verify_otp(db, user=found_user, code=data.otp, purpose=FORGOT_PASSWORD)
+        user = found_user
 
     if not user:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Thông tin xác thực không hợp lệ. Vui lòng thử lại từ bước gửi OTP."
+            detail="Vui lòng xác thực mã OTP trước khi đặt lại mật khẩu"
         )
 
     # Tài khoản chỉ đăng ký bằng Google không được đặt mật khẩu qua Quên mật khẩu
@@ -309,6 +295,7 @@ def reset_password(db: Session, data: ResetPasswordRequest):
         update_user_password(db=db, user=user, password_hash=get_password_hash(data.newPassword))
         revoke_all_user_refresh_tokens(db=db, user_id=user.user_id, revoked_at=datetime.utcnow())
         db.commit()
+        FCMService.unregister_all_user_tokens(user.user_id)
         PermissionService.clear_cache(user.user_id)
 
         return {
@@ -355,6 +342,7 @@ def change_user_password(db: Session, user_id: int, data: ChangePasswordRequest)
         update_user_password(db=db, user=user, password_hash=get_password_hash(data.newPassword))
         revoke_all_user_refresh_tokens(db=db, user_id=user.user_id, revoked_at=datetime.utcnow())
         db.commit()
+        FCMService.unregister_all_user_tokens(user.user_id)
         # Access token cũ (mọi thiết bị) hết hiệu lực ngay
         PermissionService.clear_cache(user.user_id)
 

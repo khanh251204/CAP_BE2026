@@ -1,6 +1,31 @@
+import logging
 from datetime import datetime, timezone
 from firebase_admin import firestore
 from app.configs.firebase import db
+
+
+logger = logging.getLogger(__name__)
+
+# Số thông báo tối đa trả về cho app
+MAX_NOTIFICATIONS = 50
+
+
+def _latest_docs(owner: str):
+    """
+    Tối đa MAX_NOTIFICATIONS thông báo mới nhất của `owner` (user_id hoặc "ALL").
+    Query này cần composite index Firestore `notifications(userId ASC, createdAt DESC)`;
+    chưa tạo index thì đọc hết như cũ (kết quả vẫn được cắt còn 50).
+    """
+    query = db.collection("notifications").where("userId", "==", owner)
+    try:
+        return list(
+            query.order_by("createdAt", direction="DESCENDING")
+            .limit(MAX_NOTIFICATIONS)
+            .stream()
+        )
+    except Exception as e:
+        logger.warning(f"[Notification] Không query được 50 thông báo mới nhất (thiếu index?): {e}")
+        return list(query.stream())
 
 
 class NotificationRepository:
@@ -13,18 +38,10 @@ class NotificationRepository:
         str_user_id = str(user_id)
 
         # Thông báo cá nhân
-        personal_docs = (
-            db.collection("notifications")
-            .where("userId", "==", str_user_id)
-            .stream()
-        )
+        personal_docs = _latest_docs(str_user_id)
 
         # Thông báo cho tất cả
-        global_docs = (
-            db.collection("notifications")
-            .where("userId", "==", "ALL")
-            .stream()
-        )
+        global_docs = _latest_docs("ALL")
 
         notifications = []
 
@@ -59,7 +76,8 @@ class NotificationRepository:
             data.pop("deletedByUsers", None)
             data["id"] = doc.id
 
-            read_by = data.get(
+            # Không trả danh sách người đã đọc về client (lộ ID người dùng khác)
+            read_by = data.pop(
                 "readByUsers",
                 []
             )
@@ -90,7 +108,7 @@ class NotificationRepository:
             reverse=True
         )
 
-        return notifications
+        return notifications[:MAX_NOTIFICATIONS]
 
     # =====================================================
     # CREATE NOTIFICATION

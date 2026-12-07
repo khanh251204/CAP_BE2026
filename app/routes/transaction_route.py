@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, Depends, Query, HTTPException, Request, status
 from sqlalchemy.orm import Session
 from typing import Optional
@@ -15,6 +17,8 @@ from app.schemas.transaction_schema import (
     VALID_INTENT_TYPE_COMBINATIONS,
 )
 
+
+logger = logging.getLogger(__name__)
 
 transaction_router = APIRouter(tags=["Transactions"])
 
@@ -260,12 +264,14 @@ def save_transaction(
             detail=f"Dữ liệu không hợp lệ: {err_msg}"
         )
     except Exception as e:
+        # Chi tiết lỗi chỉ ghi log: người dùng không hiểu và không nên thấy câu lệnh database
+        logger.error(f"Lưu giao dịch thất bại (user {user_id}): {e}", exc_info=True)
         try:
             from app.services.notification_service import NotificationService
             NotificationService.create_notification({
                 "userId": str(user_id),
                 "title": "Lỗi hệ thống lưu giao dịch ❌",
-                "description": f"Hệ thống gặp sự cố khi lưu giao dịch: {str(e)}",
+                "description": "Giao dịch chưa được lưu do sự cố hệ thống. Vui lòng thử lại sau.",
                 "notificationType": "TRANSACTION_ERROR",
                 "icon": "close-circle",
                 "iconColor": "#FFFFFF",
@@ -277,7 +283,7 @@ def save_transaction(
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lưu database thất bại: {str(e)}"
+            detail="Giao dịch chưa được lưu do sự cố hệ thống. Vui lòng thử lại sau."
         )
 
 

@@ -11,11 +11,11 @@ from app.configs.firebase import db as firestore_db
 from app.models.user_model import User
 from app.models.refresh_token_model import RefreshToken
 from app.services.notification_service import NotificationService
+from app.utils.reminder_window import CHECK_EVERY_SECONDS, START_HOUR, should_run, vn_now
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_INACTIVITY_DAYS = int(os.getenv("INACTIVITY_REMINDER_DAYS", "7"))
-DEFAULT_INTERVAL_SECONDS = int(os.getenv("INACTIVITY_REMINDER_INTERVAL_SECONDS", "86400"))  # 24 giờ
 
 
 class InactivityReminderService:
@@ -210,7 +210,6 @@ class InactivityReminderScheduler:
 
     _is_running = False
     _task = None
-    _interval_seconds = DEFAULT_INTERVAL_SECONDS
 
     @classmethod
     def start(cls):
@@ -219,7 +218,7 @@ class InactivityReminderScheduler:
         cls._is_running = True
         cls._task = asyncio.create_task(cls._schedule_loop())
         logger.info(
-            f"[InactivityReminderScheduler] Started in background (interval: {cls._interval_seconds}s, inactive_days: {DEFAULT_INACTIVITY_DAYS})."
+            f"[InactivityReminderScheduler] Started in background (từ {START_HOUR}h mỗi ngày, inactive_days: {DEFAULT_INACTIVITY_DAYS})."
         )
 
     @classmethod
@@ -233,16 +232,20 @@ class InactivityReminderScheduler:
     async def _schedule_loop(cls):
         # Chờ 60 giây đầu sau khi server khởi động để hệ thống ổn định
         await asyncio.sleep(60)
+        last_run = None
         while cls._is_running:
             try:
-                await cls._execute_check()
+                now = vn_now()
+                if should_run(now, last_run):
+                    await cls._execute_check()
+                    last_run = now.date()
             except asyncio.CancelledError:
                 break
             except Exception as e:
                 logger.error(f"[InactivityReminderScheduler] Loop error: {e}", exc_info=True)
 
             try:
-                await asyncio.sleep(cls._interval_seconds)
+                await asyncio.sleep(CHECK_EVERY_SECONDS)
             except asyncio.CancelledError:
                 break
 

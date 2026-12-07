@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 from fastapi import HTTPException, status
 
+from app.utils.vn_format import vnd
 from app.models.closing_period_model import ClosingPeriod
 from app.models.closing_transaction_model import ClosingTransaction
 from app.models.closing_report_model import ClosingReport
@@ -290,7 +291,7 @@ class ClosingActionService:
             NotificationService.create_notification({
                 "userId": str(user_id),
                 "title": f"Chốt sổ {period_label(closing_period)} thành công 🎉",
-                "description": f"Sổ tài chính {period_label(closing_period)} ({p_start} đến {p_end}) đã được chốt hoàn tất lúc {closing_time_str}. Doanh thu: {int(summary['total_sales']):,}đ. Lợi nhuận: {int(summary['profit']):,}đ.",
+                "description": f"Sổ tài chính {period_label(closing_period)} đã được chốt lúc {closing_time_str}. Doanh thu: {vnd(summary['total_sales'])}. Lợi nhuận: {vnd(summary['profit'])}.",
                 "notificationType": "CLOSING",
                 "icon": "lock-clock",
                 "iconColor": "#FFFFFF",

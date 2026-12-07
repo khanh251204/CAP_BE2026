@@ -4,6 +4,9 @@ from sqlalchemy.orm import Session
 from app.repositories.inventory_repo import InventoryRepository
 from app.services.debt_service import DebtService
 from app.models.intent_model import Intent
+from app.models.account_model import Account
+from app.models.customer_model import Customer
+from app.models.supplier_model import Supplier
 from app.repositories.inventory.inventory_lookup_repo import AmbiguousMatchError
 from app.services.new_product_service import (
     NEW_PRODUCT_KEY,
@@ -31,6 +34,27 @@ from app.services.sales_policy import (
 
 
 class InventoryService:
+    def _foreign_reference_error(self, user_id: int, payload: Dict[str, Any], *fields: str):
+        """Câu báo lỗi nếu ID trong payload không phải của user này (chặn gắn dữ liệu của người khác)."""
+        models = {
+            "customer_id": (Customer, "Khách hàng"),
+            "supplier_id": (Supplier, "Nhà cung cấp"),
+            "account_id": (Account, "Tài khoản tiền"),
+        }
+        for field in fields:
+            value = payload.get(field)
+            if not value:
+                continue
+            model, label = models[field]
+            owned = (
+                self.db.query(model)
+                .filter(getattr(model, field) == value, model.user_id == user_id)
+                .first()
+            )
+            if not owned:
+                return f"{label} #{value} không tồn tại hoặc không thuộc cửa hàng của bạn."
+        return None
+
     def __init__(self, db: Session):
         self.db = db
         self.repo = InventoryRepository(db)
@@ -224,6 +248,10 @@ class InventoryService:
                 payment_status_str = "PARTIAL"
             else:
                 payment_status_str = "PENDING"
+
+            reference_error = self._foreign_reference_error(user_id, payload, "supplier_id", "account_id")
+            if reference_error:
+                return {"success": False, "message": reference_error}
 
             # Xử lý supplier_id & supplier_name: tìm trong DB; chỉ tạo mới khi người dùng đã đồng ý
             # ở bản nháp (payload[new_supplier]). Nhà cung cấp mới được flush cùng session -> lỗi thì rollback chung.
@@ -468,6 +496,10 @@ class InventoryService:
                 payment_status_str = "PARTIAL"
             else:
                 payment_status_str = "PENDING"
+
+            reference_error = self._foreign_reference_error(user_id, payload, "customer_id", "account_id")
+            if reference_error:
+                return {"success": False, "message": reference_error}
 
             # Xử lý customer_id & customer_name: tìm trong DB; chỉ tạo mới khi người dùng đã đồng ý
             # ở bản nháp (payload[new_customer]). Khách hàng mới được flush cùng session -> lỗi thì rollback chung.
