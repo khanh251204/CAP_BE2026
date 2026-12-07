@@ -3,6 +3,18 @@ from app.repositories.notification_repository import (
 )
 
 
+# Thông báo về chính thao tác người dùng vừa làm trên app: chỉ lưu vào danh sách
+# trong app, KHÔNG đẩy push (app đã báo ngay trên màn hình; gửi push chỉ gây phiền
+# và tốn lượt đọc Firestore user_fcm_tokens).
+IN_APP_ONLY_TYPES = {
+    "TRANSACTION_PENDING",   # ghi giao dịch chưa thanh toán (bán chịu / nhập nợ)
+    "TRANSACTION_FAILED",    # lưu giao dịch lỗi nghiệp vụ
+    "TRANSACTION_ERROR",     # lưu giao dịch lỗi hệ thống
+    "NEW_PRODUCT",           # giao dịch tạo sản phẩm mới
+    "REGISTER",              # đăng ký thành công (lúc này máy chưa có token)
+}
+
+
 class NotificationService:
 
     @staticmethod
@@ -24,7 +36,8 @@ class NotificationService:
         # (gửi "ALL" — thông báo hệ thống / bảo trì — thì đẩy tới mọi thiết bị đã đăng ký)
         try:
             target_user = data.get("userId")
-            if target_user:
+            notif_type = str(data.get("notificationType", "SYSTEM")).upper()
+            if target_user and notif_type not in IN_APP_ONLY_TYPES:
                 from app.services.fcm_service import FCMService
                 title = data.get("title", "VoiceCashBook")
                 body = data.get("description", "")

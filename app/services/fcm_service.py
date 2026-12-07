@@ -28,10 +28,27 @@ class FCMService:
                 "deviceType": device_type,
                 "updatedAt": firestore_server_timestamp()
             }, merge=True)
+            # Một token = một máy: máy đổi sang tài khoản khác thì gỡ token khỏi tài khoản cũ,
+            # tránh máy nhận push của người đăng nhập trước.
+            for doc in db.collection("user_fcm_tokens").where("fcmToken", "==", fcm_token).stream():
+                if (doc.to_dict() or {}).get("userId") != str_user_id:
+                    doc.reference.delete()
             logger.info(f"[FCM] Đã đăng ký device token cho user {str_user_id}")
             return True
         except Exception as e:
             logger.warning(f"[FCM] Không thể lưu device token cho user {str_user_id}: {e}")
+            return False
+
+    @classmethod
+    def unregister_device_token(cls, user_id: str | int, fcm_token: str) -> bool:
+        """Gỡ token của một máy khỏi tài khoản (đăng xuất / token chết)."""
+        if not user_id or not fcm_token:
+            return False
+        try:
+            db.collection("user_fcm_tokens").document(f"{str(user_id)}_{fcm_token[-16:]}").delete()
+            return True
+        except Exception as e:
+            logger.warning(f"[FCM] Không thể gỡ device token cho user {user_id}: {e}")
             return False
 
     @classmethod
@@ -63,7 +80,7 @@ class FCMService:
                     notification=messaging.Notification(title=title, body=body),
                     data=payload_data,
                     tokens=batch,
-                    android=messaging.AndroidConfig(priority="high"),
+                    android=messaging.AndroidConfig(priority="high", notification=messaging.AndroidNotification(channel_id="default", sound="default")),
                     apns=messaging.APNSConfig(payload=messaging.APNSPayload(aps=messaging.Aps(sound="default"))),
                 )
                 resp = messaging.send_each_for_multicast(msg)
@@ -126,11 +143,14 @@ class FCMService:
                     notification=messaging.Notification(title=title, body=body),
                     data=payload_data,
                     token=token,
-                    android=messaging.AndroidConfig(priority="high"),
+                    android=messaging.AndroidConfig(priority="high", notification=messaging.AndroidNotification(channel_id="default", sound="default")),
                     apns=messaging.APNSConfig(payload=messaging.APNSPayload(aps=messaging.Aps(sound="default")))
                 )
                 messaging.send(msg)
                 success_count += 1
+            except (messaging.UnregisteredError, messaging.SenderIdMismatchError) as e:
+                cls.unregister_device_token(str_user_id, token)
+                logger.info(f"[FCM] Token {token[:10]}... không còn dùng được, đã xoá: {e}")
             except Exception as e:
                 logger.warning(f"[FCM] Không thể gửi push tới token {token[:10]}...: {e}")
 

@@ -91,6 +91,13 @@ def send_auth_otp(db: Session, data: SendOTPRequest):
             "otpExpiresIn": OTP_EXPIRE_MINUTES * 60,
             "resendCountdown": OTP_RESEND_COOLDOWN_SECONDS
         }
+        # Tài khoản chỉ đăng ký bằng Google: không có mật khẩu để quên -> báo rõ thay vì
+        # giả vờ đã gửi mã (người dùng chọn cách này, chấp nhận lộ email đã dùng Google)
+        if user and not user.password_hash and user.google_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Email này đăng nhập bằng Google nên không dùng Quên mật khẩu. Vui lòng đăng nhập bằng nút \"Đăng nhập với Google\"."
+            )
         # Luôn trả cùng một thông báo để không lộ email nào đã đăng ký
         if not user or not user.password_hash or not user.is_verified:
             return response
@@ -285,6 +292,13 @@ def reset_password(db: Session, data: ResetPasswordRequest):
             detail="Thông tin xác thực không hợp lệ. Vui lòng thử lại từ bước gửi OTP."
         )
 
+    # Tài khoản chỉ đăng ký bằng Google không được đặt mật khẩu qua Quên mật khẩu
+    if not user.password_hash:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tài khoản đăng nhập bằng Google không dùng mật khẩu. Vui lòng tiếp tục đăng nhập bằng Google."
+        )
+
     try:
         if is_locked_by_failed_logins(user):
             unlock_account(user)
@@ -317,6 +331,14 @@ def change_user_password(db: Session, user_id: int, data: ChangePasswordRequest)
     user = get_user_by_id(db, user_id)
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy người dùng")
+
+    # Tài khoản chỉ đăng ký bằng Google: không cho tự đặt mật khẩu,
+    # nếu không sẽ đăng nhập được bằng email + mật khẩu.
+    if not user.password_hash:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tài khoản đăng nhập bằng Google không dùng mật khẩu. Vui lòng tiếp tục đăng nhập bằng Google."
+        )
 
     if user.password_hash:
         if not data.oldPassword:
