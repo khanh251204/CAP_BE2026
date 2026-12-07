@@ -93,6 +93,12 @@ def send_auth_otp(db: Session, data: SendOTPRequest):
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Email này chưa được đăng ký tài khoản"
             )
+        # Tài khoản chỉ đăng ký bằng Google: không có mật khẩu để quên -> báo rõ
+        if not user.password_hash and user.google_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Email này đăng nhập bằng Google nên không dùng Quên mật khẩu. Vui lòng đăng nhập bằng nút \"Đăng nhập với Google\"."
+            )
         if not user.password_hash or not user.is_verified:
             return response
 
@@ -272,6 +278,10 @@ def reset_password(db: Session, data: ResetPasswordRequest):
             detail="Vui lòng xác thực mã OTP trước khi đặt lại mật khẩu"
         )
 
+    # Tài khoản chỉ đăng ký bằng Google không được đặt mật khẩu qua Quên mật khẩu
+    if not user.password_hash:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tài khoản đăng nhập bằng Google không dùng mật khẩu. Vui lòng tiếp tục đăng nhập bằng Google.")
+
     try:
         if is_locked_by_failed_logins(user):
             unlock_account(user)
@@ -303,6 +313,11 @@ def change_user_password(db: Session, user_id: int, data: ChangePasswordRequest)
     user = get_user_by_id(db, user_id)
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy người dùng")
+
+    # Tài khoản chỉ đăng ký bằng Google: không cho tự đặt mật khẩu,
+    # nếu không sẽ đăng nhập được bằng email + mật khẩu.
+    if not user.password_hash:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tài khoản đăng nhập bằng Google không dùng mật khẩu. Vui lòng tiếp tục đăng nhập bằng Google.")
 
     if user.password_hash:
         if not data.oldPassword:

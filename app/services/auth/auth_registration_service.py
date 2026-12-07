@@ -59,7 +59,10 @@ def user_to_dict(user):
         "wardName": user.ward_name,
         "addressDetail": user.address_detail,
         "role": user.role,
-        "isVerified": bool(user.is_verified)
+        "isVerified": bool(user.is_verified),
+        # Tài khoản chỉ đăng ký bằng Google không có mật khẩu → không được đặt / đổi mật khẩu
+        "hasPassword": bool(user.password_hash),
+        "isGoogleLinked": bool(user.google_id)
     }
 
 
@@ -67,7 +70,14 @@ def register_user(db: Session, data: RegisterRequest):
     email = normalize_email(data.email)
     validate_password_strength(data.password)
 
-    if get_user_by_email(db, email):
+    existing_user = get_user_by_email(db, email)
+    if existing_user:
+        # Email đã dùng để đăng nhập Google -> báo rõ để người dùng bấm nút Google
+        if existing_user.google_id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Email này đã đăng nhập bằng Google. Vui lòng dùng nút \"Đăng nhập với Google\"."
+            )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Email đã được đăng ký"

@@ -23,6 +23,10 @@ class FCMService:
             return False
         str_user_id = str(user_id)
         try:
+            # Một máy chỉ thuộc một tài khoản: đổi tài khoản trên cùng máy thì bỏ token của user cũ
+            for doc in db.collection("user_fcm_tokens").where("fcmToken", "==", fcm_token).stream():
+                if str(doc.to_dict().get("userId")) != str_user_id:
+                    doc.reference.delete()
             token_doc_ref = db.collection("user_fcm_tokens").document(f"{str_user_id}_{fcm_token[-16:]}")
             token_doc_ref.set({
                 "userId": str_user_id,
@@ -34,6 +38,18 @@ class FCMService:
             return True
         except Exception as e:
             logger.warning(f"[FCM] Không thể lưu device token cho user {str_user_id}: {e}")
+            return False
+
+    @classmethod
+    def unregister_device_token(cls, user_id: str | int, fcm_token: str) -> bool:
+        """Xóa token của máy (khi đăng xuất hoặc FCM báo token không còn dùng được)."""
+        if not user_id or not fcm_token:
+            return False
+        try:
+            db.collection("user_fcm_tokens").document(f"{str(user_id)}_{fcm_token[-16:]}").delete()
+            return True
+        except Exception as e:
+            logger.warning(f"[FCM] Không thể xóa device token của user {user_id}: {e}")
             return False
 
     @classmethod
@@ -68,19 +84,8 @@ class FCMService:
         payload_data = {k: str(v) for k, v in (data or {}).items()}
 
         if not tokens:
-            # Nếu chưa có FCM token, thử gửi theo topic user_{user_id} (nếu client subscribe)
-            try:
-                topic = f"user_{str_user_id}"
-                msg = messaging.Message(
-                    notification=messaging.Notification(title=title, body=body),
-                    data=payload_data,
-                    topic=topic
-                )
-                messaging.send(msg)
-                logger.info(f"[FCM] Gửi thành công push notification theo topic {topic}")
-                return 1
-            except Exception:
-                return 0
+            # User chưa có máy nào đăng ký token: chỉ có thông báo trong app
+            return 0
 
         success_count = 0
         for token in tokens:
@@ -89,11 +94,18 @@ class FCMService:
                     notification=messaging.Notification(title=title, body=body),
                     data=payload_data,
                     token=token,
-                    android=messaging.AndroidConfig(priority="high"),
+                    android=messaging.AndroidConfig(
+                        priority="high",
+                        notification=messaging.AndroidNotification(channel_id="default", sound="default"),
+                    ),
                     apns=messaging.APNSConfig(payload=messaging.APNSPayload(aps=messaging.Aps(sound="default")))
                 )
                 messaging.send(msg)
                 success_count += 1
+            except (messaging.UnregisteredError, messaging.SenderIdMismatchError):
+                # App đã gỡ / token hết hạn: xóa để lần sau không gửi (và không tốn lượt đọc) nữa
+                cls.unregister_device_token(str_user_id, token)
+                logger.info(f"[FCM] Đã xóa token không còn hiệu lực {token[:10]}... của user {str_user_id}")
             except Exception as e:
                 logger.warning(f"[FCM] Không thể gửi push tới token {token[:10]}...: {e}")
 
