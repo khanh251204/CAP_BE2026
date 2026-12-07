@@ -81,3 +81,6 @@ ocr_benchmark/
 
 # Cài đặt lưu lúc chạy (vd system log theo chức năng do admin chỉnh)
 runtime/
+
+# Env rieng cho server (chua secret)
+.env.production
