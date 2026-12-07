@@ -7,6 +7,7 @@ FROM python:3.11-slim
 # Prevent Python from writing .pyc files and buffer stdout/stderr
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app \
     PATH="/home/appuser/.local/bin:${PATH}"
 
 # Install system dependencies (ffmpeg required by AudioPipeline, curl for diagnostics)
