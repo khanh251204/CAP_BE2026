@@ -28,6 +28,22 @@ class Settings(BaseSettings):
         ...,
         description="MySQL / TiDB database connection URL"
     )
+    # Chọn DB: "tidb" (mặc định, dùng MYSQL_TRACKER_URL) hoặc "local" (dùng MYSQL_LOCAL_URL).
+    # Hai DB không tự đồng bộ: mỗi lúc chỉ dùng một bên.
+    DB_MODE: str = Field("tidb", description="tidb | local")
+    MYSQL_LOCAL_URL: Optional[str] = Field(None, description="MySQL local URL, dùng khi DB_MODE=local")
+
+    @property
+    def DATABASE_URL(self) -> str:
+        if self.DB_MODE.strip().lower() == "local":
+            if not self.MYSQL_LOCAL_URL:
+                raise ValueError("DB_MODE=local nhưng chưa khai báo MYSQL_LOCAL_URL trong .env")
+            return self.MYSQL_LOCAL_URL
+        return self.MYSQL_TRACKER_URL
+
+    @property
+    def DB_IS_LOCAL(self) -> bool:
+        return self.DB_MODE.strip().lower() == "local"
 
     # 3. AI Service Keys
     GROQ_API_KEY: Optional[str] = Field(None, description="Groq API Key for Whisper STT and LLM")

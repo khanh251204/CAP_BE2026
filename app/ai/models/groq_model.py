@@ -43,6 +43,22 @@ class GroqModel(ModelProvider):
         output_tokens = None
         system_prompt = self.system_prompt_for(text)
 
+        # Tắt chế độ thinking của Qwen để giảm độ trễ (trích xuất JSON không cần suy luận dài).
+        # Đổi bằng GROQ_REASONING_EFFORT (vd "default" để bật lại); để trống = không gửi tham số.
+        extra = {}
+        # Giới hạn độ dài đầu ra: JSON intent/entity ngắn; chặn model nói dài làm chậm.
+        # GROQ_MAX_TOKENS=0 để bỏ giới hạn (đơn nhiều món có thể cần nhiều token hơn).
+        try:
+            max_tokens = int(os.getenv("GROQ_MAX_TOKENS", "1024"))
+        except ValueError:
+            max_tokens = 1024
+        if max_tokens > 0:
+            extra["max_tokens"] = max_tokens
+        if "qwen" in self.model_name.lower():
+            effort = os.getenv("GROQ_REASONING_EFFORT", "none").strip()
+            if effort:
+                extra["reasoning_effort"] = effort
+
         try:
             response = self.groq.call(
                 lambda client: client.chat.completions.create(
@@ -52,7 +68,8 @@ class GroqModel(ModelProvider):
                     messages=[
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_prompt}
-                    ]
+                    ],
+                    **extra
                 )
             )
 

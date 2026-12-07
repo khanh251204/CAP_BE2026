@@ -46,6 +46,7 @@ def pay_debt_by_id(
     return DebtController.pay_debt_exact(
         debt_id=debt_id,
         account_id=request.account_id,
+        payment_method=request.payment_method,
         amount=request.amount,
         payment_date=request.payment_date,
         note=request.note,

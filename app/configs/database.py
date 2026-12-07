@@ -7,21 +7,33 @@ from app.configs.settings import settings
 
 logger = logging.getLogger(__name__)
 
-DATABASE_URL = settings.MYSQL_TRACKER_URL
+DATABASE_URL = settings.DATABASE_URL
 
+if settings.DB_IS_LOCAL:
+    # MySQL cùng máy: không SSL, không ping trước mỗi lần lấy kết nối (mỗi ping là 1 vòng đi về),
+    # giữ kết nối lâu hơn (MySQL mặc định wait_timeout = 8 giờ).
+    engine = create_engine(
+        DATABASE_URL,
+        pool_pre_ping=False,
+        pool_recycle=3600,
+        pool_timeout=30.0
+    )
+else:
+    # TiDB Cloud: bắt buộc SSL; kết nối qua gateway dễ bị cắt khi rảnh nên ping + tái tạo sau 5 phút
+    engine = create_engine(
+        DATABASE_URL,
+        connect_args={
+            "ssl": {
+                "check_hostname": False,
+                "cert_reqs": 0
+            }
+        },
+        pool_pre_ping=True,
+        pool_recycle=300,
+        pool_timeout=30.0
+    )
 
-engine = create_engine(
-    DATABASE_URL,
-    connect_args={
-        "ssl": {
-            "check_hostname": False,
-            "cert_reqs": 0
-        }
-    },
-    pool_pre_ping=True,
-    pool_recycle=300,
-    pool_timeout=30.0
-)
+logger.info("[DB] Đang dùng %s (%s)", "MySQL LOCAL" if settings.DB_IS_LOCAL else "TiDB Cloud", engine.url.host)
 
 
 # SQLAlchemy Base cho Models

@@ -1,6 +1,8 @@
 import asyncio
 import importlib
+import logging
 import re
+import time
 from typing import Any, Optional
 
 from app.ai.core.router import IntentRouter, OUT_OF_SCOPE_INTENTS, normalize_intent
@@ -17,6 +19,8 @@ from app.services.sales_policy import (
     resolve_payment,
     resolve_total_price,
 )
+
+logger = logging.getLogger(__name__)
 
 UNKNOWN_INTENT_CODE = "UNKNOWN_INTENT"
 
@@ -205,6 +209,7 @@ class Agent:
             return _build_unknown_intent_response(user_id=user_id, text=raw_text)
 
         # 2. Normalization RAG
+        t_start = time.perf_counter()
         knowledge = ""
         input_to_model = raw_text
 
@@ -218,20 +223,31 @@ class Agent:
             except AttributeError:
                 pass
 
+        t_norm = time.perf_counter()
+
         # 3. LLM Analysis
         analysis = await asyncio.to_thread(
             self.llm.analyze_transaction,
             input_to_model,
             knowledge
         )
+        t_llm = time.perf_counter()
 
-        return await self._handle_analysis(
+        result = await self._handle_analysis(
             user_id=user_id,
             raw_text=raw_text,
             input_to_model=input_to_model,
             analysis=analysis,
             structured=False,
         )
+        t_end = time.perf_counter()
+        # Tách độ trễ từng khâu để biết khâu nào làm request AI vượt ngưỡng
+        logger.info(
+            "[AI latency] norm=%.0fms llm=%.0fms handler=%.0fms total=%.0fms",
+            (t_norm - t_start) * 1000, (t_llm - t_norm) * 1000,
+            (t_end - t_llm) * 1000, (t_end - t_start) * 1000,
+        )
+        return result
 
     async def run_structured(
         self,

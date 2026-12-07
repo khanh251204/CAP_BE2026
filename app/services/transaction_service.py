@@ -590,7 +590,7 @@ class TransactionService:
             elif not db_customer:
                 # TC_TX03_024: ghi nợ nhập tay phải gắn đúng khách hàng đã có (tên gõ nhầm sẽ sinh khoản nợ sai)
                 if groq_intent in RECEIVABLE_DEBT_INTENTS and str(input_method or "").upper().strip() != "VOICE":
-                    raise ValueError(f"Khách hàng '{customer_name}' không tồn tại. Vui lòng tạo khách hàng trước khi ghi nợ")
+                    raise ValueError(f"Khách hàng '{customer_name}' chưa có trong danh sách. Vui lòng tạo khách hàng trước khi ghi nợ")
                 db_customer = get_or_create_customer_by_name(db, user_id, str(customer_name))
 
             customer_id = db_customer.customer_id
@@ -630,7 +630,7 @@ class TransactionService:
             elif not db_supplier:
                 # TC_TX03_048: ghi nợ nhập tay phải gắn đúng nhà cung cấp đã có
                 if groq_intent in PAYABLE_DEBT_INTENTS and str(input_method or "").upper().strip() != "VOICE":
-                    raise ValueError(f"Nhà cung cấp '{supplier_name}' không tồn tại. Vui lòng tạo nhà cung cấp trước khi ghi nợ")
+                    raise ValueError(f"Nhà cung cấp '{supplier_name}' chưa có trong danh sách. Vui lòng tạo nhà cung cấp trước khi ghi nợ")
                 db_supplier = get_or_create_supplier_by_name(db, user_id, str(supplier_name))
 
             supplier_id = db_supplier.supplier_id

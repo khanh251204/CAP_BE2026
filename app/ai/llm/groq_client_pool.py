@@ -51,6 +51,15 @@ def _max_wait_seconds() -> float:
     except ValueError:
         return 20.0
 
+def _request_timeout() -> float:
+    """Timeout mỗi request Groq (giây). Mặc định SDK là 60s: quá lâu, key kẹt sẽ làm app chờ cả phút
+    trước khi chuyển key dự phòng."""
+    try:
+        return float(os.getenv("GROQ_TIMEOUT", "20"))
+    except ValueError:
+        return 20.0
+
+
 # BE/.env (file này nằm ở BE/app/ai/llm/)
 _ENV_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", ".env")
 _ENV_PATH = os.path.normpath(_ENV_PATH)
@@ -145,7 +154,7 @@ class GroqFailoverClient:
         clients, cooldowns = [], []
         for k in keys:
             client, until = old.get(k, (None, 0.0))
-            clients.append(client or Groq(api_key=k, max_retries=max_retries))
+            clients.append(client or Groq(api_key=k, max_retries=max_retries, timeout=_request_timeout()))
             cooldowns.append(until)
         self._keys, self._clients, self._cooldown_until = list(keys), clients, cooldowns
 

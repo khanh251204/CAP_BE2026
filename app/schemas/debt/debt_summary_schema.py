@@ -136,7 +136,8 @@ class DebtDetailResponse(BaseModel):
 
 
 class PayDebtRequest(BaseModel):
-    account_id: int = Field(..., description="ID tài khoản nguồn/nhận tiền")
+    account_id: Optional[int] = Field(None, description="ID tài khoản nguồn/nhận tiền (tùy chọn, tự lấy theo user nếu bỏ trống)")
+    payment_method: Optional[str] = Field(None, description="Phương thức thanh toán: CASH | BANK | cash | transfer")
     amount: float = Field(..., description="Số tiền thanh toán")
     payment_date: Optional[datetime] = Field(None, description="Thời gian thanh toán (mặc định now)")
     note: Optional[str] = Field(None, description="Ghi chú thanh toán")
@@ -158,7 +159,8 @@ class PayDebtResponse(BaseModel):
 
 
 class FIFODebtPaymentRequest(BaseModel):
-    account_id: int = Field(..., description="ID tài khoản thanh toán")
+    account_id: Optional[int] = Field(None, description="ID tài khoản thanh toán (tùy chọn, tự lấy theo user nếu bỏ trống)")
+    payment_method: Optional[str] = Field(None, description="Phương thức thanh toán: CASH | BANK | cash | transfer")
     amount: float = Field(..., description="Số tiền thanh toán")
     payment_date: Optional[datetime] = Field(None, description="Thời gian thanh toán (mặc định now)")
     note: Optional[str] = Field(None, description="Ghi chú thanh toán")

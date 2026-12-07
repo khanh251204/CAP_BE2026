@@ -1,6 +1,10 @@
+from datetime import datetime
+from decimal import Decimal
 from typing import Optional, Dict, Any
+from fastapi import HTTPException
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
+from app.models.account_model import Account
 from app.models.intent_model import Intent
 
 INTENT_ALIASES = {
@@ -74,6 +78,80 @@ def _get_intent_id(db: Session, intent_name: str, fallback_type: str = "DEBT") -
         return first_intent.intent_id
 
     return None
+
+
+_BANK_METHOD_ALIASES = {"bank", "transfer", "chuyển khoản", "chuyen khoan", "chuyen_khoan", "ngân hàng", "ngan hang", "ck"}
+_WALLET_METHOD_ALIASES = {"e-wallet", "ewallet", "momo", "zalopay", "ví điện tử", "vi dien tu"}
+_DEFAULT_ACCOUNT_NAMES = {"CASH": "Tiền mặt", "BANK": "Ngân hàng", "E-WALLET": "Ví điện tử"}
+
+
+def _resolve_user_account(
+    db: Session,
+    user_id: int,
+    account_id: Optional[int] = None,
+    payment_method: Optional[str] = None,
+    for_update: bool = True,
+) -> Account:
+    """
+    Tìm (hoặc khởi tạo trong cùng transaction) tài khoản thanh toán thuộc đúng `user_id`.
+    - Nếu `account_id` thuộc đúng `user_id` và đang active -> dùng tài khoản đó.
+    - Nếu `payment_method` được gửi, hoặc `account_id` để trống / gửi mặc định cũ (1 = Tiền mặt, 2 = Ngân hàng)
+      từ app mobile -> tự lấy tài khoản cùng loại (`CASH` / `BANK`) của chính `user_id`, chưa có thì `flush()` tạo mới
+      (không gọi `commit()` sớm để giữ nguyên tính nguyên tử của giao dịch công nợ).
+    - Nếu truyền `account_id` cụ thể khác (không phải 1/2) thuộc user khác -> trả 404 (cô lập multi-tenant).
+    """
+    from app.repositories.debt_repository import DebtRepository
+
+    if account_id is not None:
+        acc = DebtRepository.get_account_by_id_and_user(
+            account_id=account_id, user_id=user_id, db=db, for_update=for_update
+        )
+        if acc and acc.is_active:
+            return acc
+
+    pm = (payment_method or "").strip().lower()
+    if pm:
+        if pm in _BANK_METHOD_ALIASES:
+            target_type = "BANK"
+        elif pm in _WALLET_METHOD_ALIASES:
+            target_type = "E-WALLET"
+        else:
+            target_type = "CASH"
+    elif account_id is None or account_id == 1:
+        target_type = "CASH"
+    elif account_id == 2:
+        target_type = "BANK"
+    else:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Tài khoản {account_id} không tồn tại hoặc đã bị vô hiệu hóa",
+        )
+
+    query = db.query(Account).filter(
+        Account.user_id == user_id,
+        Account.account_type == target_type,
+        Account.is_active == True,
+    )
+    if for_update:
+        query = query.with_for_update()
+    existing = query.order_by(Account.account_id.asc()).first()
+    if existing:
+        return existing
+
+    now = datetime.now()
+    created = Account(
+        user_id=user_id,
+        account_name=_DEFAULT_ACCOUNT_NAMES.get(target_type, "Tiền mặt"),
+        account_type=target_type,
+        balance=Decimal("0"),
+        currency="VND",
+        is_active=True,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(created)
+    db.flush()
+    return created
 
 
 class DebtHelperMixin:

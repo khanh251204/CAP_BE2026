@@ -179,6 +179,7 @@ def pay_customer_debt_fifo(
     return DebtService.pay_customer_debts_fifo(
         customer_id=customer_id,
         account_id=request.account_id,
+        payment_method=request.payment_method,
         amount=request.amount,
         payment_date=request.payment_date,
         note=request.note,

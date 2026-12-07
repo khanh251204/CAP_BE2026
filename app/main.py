@@ -76,6 +76,17 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"[RBAC] Bỏ qua đồng bộ danh mục quyền: {e}")
 
+    # 1d. Warm-up Groq: mở sẵn kết nối TLS để request AI đầu tiên không chịu thêm độ trễ bắt tay.
+    #     Chạy nền, lỗi (thiếu key, mất mạng) chỉ bỏ qua.
+    def _warmup_groq():
+        try:
+            from app.ai.llm.groq_client_pool import get_groq_pool
+            get_groq_pool().call(lambda c: c.models.list())
+        except Exception as e:
+            logger.info(f"[Groq] Bỏ qua warm-up: {e}")
+    import threading
+    threading.Thread(target=_warmup_groq, daemon=True).start()
+
     # 2. Khởi động Closing Scheduler
     try:
         ClosingScheduler.start()
