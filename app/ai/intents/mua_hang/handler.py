@@ -5,7 +5,8 @@ from app.ai.intents.new_product_draft import new_product_note, prepare_new_produ
 from app.ai.mcp.client import call_mcp_tool, normalize_mcp_result
 from app.configs.database import get_db_session
 from app.models.supplier_model import Supplier
-from app.repositories.inventory.inventory_lookup_repo import InventoryLookupRepository
+from app.ai.intents.missing_info import ambiguous_partner
+from app.repositories.inventory.inventory_lookup_repo import AmbiguousMatchError, InventoryLookupRepository
 from app.services.new_product_service import FLOW_PURCHASE, NEW_PRODUCT_KEY
 from app.services.new_supplier_service import NEW_SUPPLIER_KEY, new_supplier_question
 from app.services.sales_policy import (
@@ -29,7 +30,7 @@ def _lookup_supplier(user_id: int, supplier_name, supplier_id):
         if supplier_id:
             row = db.query(Supplier).filter(Supplier.user_id == user_id, Supplier.supplier_id == supplier_id).first()
         else:
-            row = InventoryLookupRepository(db).get_supplier_by_name(user_id, str(supplier_name))
+            row = InventoryLookupRepository(db).get_supplier_by_name_strict(user_id, str(supplier_name))
         return (row.supplier_id, row.supplier_name) if row else (None, None)
     finally:
         db.close()
@@ -170,7 +171,10 @@ class MuaHangHandler:
         supplier_id = entities.get("supplier_id")
         is_new_supplier = False
         if supplier_id or supplier_name:
-            found_id, found_name = await asyncio.to_thread(_lookup_supplier, user_id, supplier_name, supplier_id)
+            try:
+                found_id, found_name = await asyncio.to_thread(_lookup_supplier, user_id, supplier_name, supplier_id)
+            except AmbiguousMatchError as amb:
+                return ambiguous_partner(intent, "supplier", amb)
             if not found_id and supplier_name:
                 supplier_id = None
                 is_new_supplier = True
@@ -419,7 +423,10 @@ class MuaHangHandler:
         supplier_id = entities.get("supplier_id")
         is_new_supplier = False
         if supplier_id or supplier_name:
-            found_id, found_name = await asyncio.to_thread(_lookup_supplier, user_id, supplier_name, supplier_id)
+            try:
+                found_id, found_name = await asyncio.to_thread(_lookup_supplier, user_id, supplier_name, supplier_id)
+            except AmbiguousMatchError as amb:
+                return ambiguous_partner(intent, "supplier", amb)
             if not found_id and supplier_name:
                 supplier_id = None
                 is_new_supplier = True

@@ -61,7 +61,7 @@ Tài liệu này tổng hợp **quy trình đã triển khai và kiểm chứng 
    ```bash
    mkdir -p /root/lora_v1.1 && unzip -o /root/qwen3_4b_voicecash_lora_v1.1.zip -d /root/lora_v1.1
    pip install -q modelscope peft fastapi uvicorn -i https://pypi.tuna.tsinghua.edu.cn/simple
-   uvicorn serve_4b:app --app-dir /root --host 127.0.0.1 --port 8000
+   uvicorn serve_4b:app --app-dir /root --host 127.0.0.1 --port 8000 --timeout-keep-alive 120
    ```
    *(Hoặc nếu bạn chưa `scp` file `serve_4b.py`, dán trực tiếp khối tạo & chạy nhanh dưới đây vào terminal server):*
    ```bash
@@ -146,7 +146,7 @@ Tài liệu này tổng hợp **quy trình đã triển khai và kiểm chứng 
            "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": int(len(new_tokens)), "total_tokens": prompt_tokens + int(len(new_tokens))},
        }
    EOF
-   uvicorn serve_4b:app --app-dir /root --host 127.0.0.1 --port 8000
+   uvicorn serve_4b:app --app-dir /root --host 127.0.0.1 --port 8000 --timeout-keep-alive 120
    ```
 4. Chờ ~3–30 giây (tải `Qwen/Qwen3-4B` qua ModelScope lần đầu và nạp 398 tensors trong 2 giây) tới khi thấy:
    ```text

@@ -33,7 +33,8 @@ FLOW_SALE = "sale"           # ban_hang
 def can_create_on_flow(flow: str, business_type: Optional[str]) -> bool:
     bt = str(business_type or "RESELLER").strip().upper()
     if flow == FLOW_SALE:
-        return bt in ("PRODUCER", "SERVICE")
+        # PRODUCER không tạo món mới khi bán: món mới chưa có định mức nguyên liệu nên không chế biến được
+        return bt == "SERVICE"
     return True
 
 

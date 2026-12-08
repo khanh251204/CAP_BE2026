@@ -2,6 +2,8 @@ import os
 import json
 import logging
 import threading
+import contextvars
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Optional, Dict, Any, List, Tuple
 
@@ -12,6 +14,15 @@ from app.models.transaction_model import Transaction
 from app.utils.region_helper import build_user_region_contact
 
 logger = logging.getLogger(__name__)
+
+# Một worker duy nhất: ghi Data Lake chạy nền, tuần tự (FIFO) nên không bị hai luồng
+# ghi đè cùng một file <voice_id>.json, và request không phải chờ.
+# Tắt bằng DATA_LAKE_ASYNC=false (ghi đồng bộ như cũ, tiện khi debug/test).
+_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="data-lake")
+
+
+def _async_enabled() -> bool:
+    return os.getenv("DATA_LAKE_ASYNC", "true").strip().lower() in ("1", "true", "yes", "on")
 
 
 class DataLakeService:
@@ -248,6 +259,33 @@ class DataLakeService:
                 "error": str(e),
                 "storage_paths": {}
             }
+
+    @classmethod
+    def ingest_record_background(cls, voice_id: int, transaction_id: Optional[int] = None) -> None:
+        """
+        Ingest nền: request không chờ ghi. Dùng session DB riêng (session của request
+        có thể đã đóng khi task chạy) và đọc lại bản ghi mới nhất tại thời điểm chạy.
+        """
+        def _job():
+            try:
+                from app.configs.database import SessionLocal
+                with SessionLocal() as db:
+                    record = db.query(VoiceRecord).filter(VoiceRecord.voice_id == voice_id).first()
+                    if record is None:
+                        return
+                    tx = None
+                    tx_id = transaction_id or record.transaction_id
+                    if tx_id:
+                        tx = db.query(Transaction).filter(Transaction.transaction_id == tx_id).first()
+                    cls.ingest_record(record, transaction=tx, db=db)
+            except Exception as e:
+                logger.error(f"Data Lake background task lỗi (voice_id={voice_id}): {e}", exc_info=True)
+
+        if not _async_enabled():
+            _job()
+            return
+        # Giữ contextvars (request_id) cho luồng nền
+        _executor.submit(contextvars.copy_context().run, _job)
 
     @classmethod
     def get_storage_meta(cls, voice_id: int, created_at: Optional[datetime]) -> Dict[str, Any]:

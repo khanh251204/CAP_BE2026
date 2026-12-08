@@ -152,7 +152,8 @@ async def _run_stt_pipeline(
             try:
                 from app.services.voice_record_service import create_voice_record
                 total_time = time.time() - start_time
-                record = create_voice_record(
+                record = await asyncio.to_thread(
+                    create_voice_record,
                     db=db,
                     user_id=user_id,
                     audio_url=None,

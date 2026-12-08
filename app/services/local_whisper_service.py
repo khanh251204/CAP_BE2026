@@ -183,6 +183,21 @@ class LocalWhisperService:
             "loaded": self._loaded,
         }
 
+    def preload_in_background(self) -> None:
+        """Nạp model ngay khi server khởi động để câu nói đầu tiên không phải chờ. Tắt: STT_PRELOAD=false."""
+        # Không xét LOCAL_STT_ENABLED: các API giọng nói luôn gọi model local, kể cả khi cờ này tắt
+        if os.getenv("STT_PRELOAD", "true").strip().lower() == "false" or self._resolve_model_source()[0] == "none":
+            return
+
+        def _load():
+            try:
+                self._ensure_loaded()
+                logger.info("[STT] Đã nạp sẵn model nhận giọng nói")
+            except Exception as e:
+                logger.warning(f"[STT] Không nạp sẵn được model, sẽ nạp ở lần dùng đầu: {e}")
+
+        threading.Thread(target=_load, name="stt-preload", daemon=True).start()
+
     def _ensure_loaded(self) -> None:
         if self._loaded:
             return

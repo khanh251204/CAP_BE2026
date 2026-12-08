@@ -1,5 +1,6 @@
 import os
 import time
+import threading
 import requests
 from typing import Dict, Any, Optional
 from app.ai.models.base import ModelProvider
@@ -25,6 +26,25 @@ COMPACT_SYSTEM_PROMPT = (
     '"quantity":"number|null","unit":"string|null","customer":"string|null","supplier":"string|null",'
     '"date":"string|null","payment":"string|null","category":"string|null"},"missing_fields":[]}'
 )
+
+
+_local = threading.local()
+
+
+def _post(url: str, **kwargs) -> requests.Response:
+    """
+    POST dùng lại kết nối (mỗi luồng một Session) để không bắt tay TCP/TLS lại ở mỗi câu.
+    Server đóng kết nối rảnh đúng lúc gửi thì thử lại một lần trên kết nối mới.
+    """
+    session = getattr(_local, "session", None)
+    if session is None:
+        session = _local.session = requests.Session()
+    try:
+        return session.post(url, **kwargs)
+    except requests.exceptions.ConnectTimeout:
+        raise
+    except requests.exceptions.ConnectionError:
+        return session.post(url, **kwargs)
 
 
 class VLLMModel(ModelProvider):
@@ -85,6 +105,8 @@ class VLLMModel(ModelProvider):
             "model": self.model_name,
             "temperature": self.temperature,
             "response_format": {"type": "json_object"},
+            # Qwen3.5 mặc định "suy nghĩ" trước khi trả lời (chậm, hỏng JSON); LoRA train với thinking tắt
+            "chat_template_kwargs": {"enable_thinking": False},
             "messages": [
                 {"role": "system", "content": active_system_prompt},
                 {"role": "user", "content": user_prompt},
@@ -98,7 +120,7 @@ class VLLMModel(ModelProvider):
         output_tokens = None
 
         try:
-            resp = requests.post(
+            resp = _post(
                 f"{self.base_url}/chat/completions",
                 headers=headers,
                 json=payload,

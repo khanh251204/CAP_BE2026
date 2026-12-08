@@ -81,6 +81,20 @@ INTENT_TYPE_MAPPING = {
 }
 
 
+_SALE_INTENTS = {"ban_hang", "ghi_no_khach_hang", "ghi_no_phai_thu", "khach_ghi_no"}
+
+
+def _assert_not_raw_material_sale(db: Session, user_id: int, product: Product) -> None:
+    """Nguyên liệu của PRODUCER không được bán trực tiếp (cùng quy tắc với luồng giọng nói)."""
+    from app.services.sales_policy import RAW_MATERIAL_BLOCKED, get_sale_stock_policy, get_user_business_type
+
+    policy = get_sale_stock_policy(get_user_business_type(db, user_id), product.product_type)
+    if policy == RAW_MATERIAL_BLOCKED:
+        raise ValueError(
+            f"Sản phẩm '{product.product_name}' là nguyên liệu, không được bán trực tiếp"
+        )
+
+
 def resolve_intent_type(intent_obj: Optional[Intent], intent_name: Optional[str] = None) -> Optional[str]:
     """
     Lấy intent_type từ Intent model theo ERD (INCOME, EXPENSE, DEBT, TRANFER, REFUND, NONE),
@@ -230,6 +244,8 @@ class TransactionService:
                 ).first()
                 if not prod:
                     raise ValueError(f"Không tìm thấy sản phẩm với id {item.product_id}")
+                if intent and intent.intent_name in _SALE_INTENTS:
+                    _assert_not_raw_material_sale(db, user_id, prod)
 
                 qty = Decimal(str(item.quantity))
                 u_price = Decimal(str(item.unit_price))
@@ -664,6 +680,8 @@ class TransactionService:
                 )
                 product.updated_at = datetime.now()
             else:
+                if groq_intent in _SALE_INTENTS:
+                    _assert_not_raw_material_sale(db, user_id, product)
                 # TC_TX03_010 & TC_TX03_035: Đơn vị tính gửi lên phải khớp với đơn vị tính đã lưu của sản phẩm
                 ALL_ITEM_INTENTS = (
                     "ban_hang", "ghi_no_khach_hang", "ghi_no_phai_thu",

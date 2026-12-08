@@ -8,7 +8,7 @@ OpenAI-compatible FastAPI Server chạy Qwen3-4B (BF16) + LoRA Fine-tune trên G
 
 Chạy trên GPU server:
     pip install -q modelscope peft fastapi uvicorn -i https://pypi.tuna.tsinghua.edu.cn/simple
-    uvicorn serve_4b:app --app-dir /root --host 127.0.0.1 --port 8000
+    uvicorn serve_4b:app --app-dir /root --host 127.0.0.1 --port 8000 --timeout-keep-alive 120
 """
 
 import os

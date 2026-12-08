@@ -21,6 +21,18 @@ def _is_empty(val: Any) -> bool:
     return val is None or (isinstance(val, str) and not val.strip())
 
 
+def ambiguous_partner(intent: str, field: str, error) -> dict:
+    """Tên khớp nhiều khách / nhà cung cấp: hỏi lại thay vì tự chọn."""
+    return {
+        "success": False,
+        "status": "need_information",
+        "intent": intent,
+        "missing_fields": [field],
+        "candidates": error.candidates,
+        "message": str(error),
+    }
+
+
 def first_value(*values: Any) -> Any:
     """Giá trị đầu tiên người dùng có nói (kể cả 0). Khác `a or b`: `0 or None` làm mất số 0."""
     return next((v for v in values if not _is_empty(v)), None)

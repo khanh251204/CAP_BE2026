@@ -1,12 +1,13 @@
 from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime
+from app.schemas.phone_validator import PartnerPhone
 from app.schemas.debt_schema import CustomerBrief, DebtListItem, PaginationMeta
 
 
 class CustomerCreateRequest(BaseModel):
     customer_name: str = Field(..., min_length=1, max_length=255, description="Tên khách hàng")
-    phone_number: Optional[str] = Field(None, max_length=20, description="Số điện thoại")
+    phone_number: PartnerPhone = Field(None, max_length=20, description="Số điện thoại")
     email: Optional[str] = Field(None, max_length=255, description="Email")
     address: Optional[str] = Field(None, max_length=255, description="Địa chỉ")
     customer_type: Optional[str] = Field(None, description="Loại khách hàng (ví dụ: REGULAR, VIP)")
@@ -14,7 +15,7 @@ class CustomerCreateRequest(BaseModel):
 
 class CustomerUpdateRequest(BaseModel):
     customer_name: Optional[str] = Field(None, min_length=1, max_length=255, description="Tên khách hàng")
-    phone_number: Optional[str] = Field(None, max_length=20, description="Số điện thoại")
+    phone_number: PartnerPhone = Field(None, max_length=20, description="Số điện thoại")
     email: Optional[str] = Field(None, max_length=255, description="Email")
     address: Optional[str] = Field(None, max_length=255, description="Địa chỉ")
     customer_type: Optional[str] = Field(None, description="Loại khách hàng")

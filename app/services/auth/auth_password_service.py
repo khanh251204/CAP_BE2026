@@ -38,6 +38,7 @@ from app.services.otp_service import (
     UNLOCK_ACCOUNT
 )
 from app.services.auth.account_lock_service import (
+    is_locked,
     is_locked_by_failed_logins,
     unlock_account,
     record_lock_event,
@@ -102,6 +103,9 @@ def send_auth_otp(db: Session, data: SendOTPRequest):
                 detail="Email này đăng nhập bằng Google nên không dùng Quên mật khẩu. Vui lòng đăng nhập bằng nút \"Đăng nhập với Google\"."
             )
         if not user.password_hash or not user.is_verified:
+            return response
+        # Admin khóa: không gửi OTP (khóa do sai mật khẩu thì vẫn được đặt lại mật khẩu)
+        if is_locked(user) and not is_locked_by_failed_logins(user):
             return response
 
     if data.purpose == UNLOCK_ACCOUNT:

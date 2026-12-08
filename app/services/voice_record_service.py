@@ -52,7 +52,7 @@ def create_voice_record(
     # Ingest Data Lake Foundation (Decoupled, lỗi Data Lake không làm hỏng transaction nghiệp vụ)
     try:
         from app.services.data_lake_service import DataLakeService
-        DataLakeService.ingest_record(record, db=db)
+        DataLakeService.ingest_record_background(record.voice_id)
     except Exception:
         pass
 
@@ -98,7 +98,7 @@ def link_voice_record_to_transaction(
     # Cập nhật Data Lake snapshot sau khi giao dịch được xác nhận thành công
     try:
         from app.services.data_lake_service import DataLakeService
-        DataLakeService.ingest_record(record, transaction=tx, db=db)
+        DataLakeService.ingest_record_background(voice_id, transaction_id=transaction_id)
     except Exception:
         pass
 
@@ -129,7 +129,7 @@ def mark_voice_record_rejected(
 
     try:
         from app.services.data_lake_service import DataLakeService
-        DataLakeService.ingest_record(record, db=db)
+        DataLakeService.ingest_record_background(voice_id)
     except Exception:
         pass
 

@@ -102,6 +102,12 @@ class ClosingActionService:
                 detail="Chỉ hỗ trợ chốt sổ cho các kỳ: DAY, MONTH, QUARTER, YEAR."
             )
 
+        if p_start > PeriodService.get_now(period_params.get("tz_str")).date():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Không thể chốt sổ kỳ ở tương lai."
+            )
+
         # 1. Duplicate protection check
         existing = db.query(ClosingPeriod).filter(
             ClosingPeriod.user_id == user_id,

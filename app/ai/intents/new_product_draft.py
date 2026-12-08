@@ -61,15 +61,22 @@ def prepare_new_product(
     hoặc {"response": {...}} là phản hồi trả thẳng cho người dùng (lỗi / hỏi thêm thông tin).
     """
     if not can_create_on_flow(flow, business_type):
+        if str(business_type or "").strip().upper() == "PRODUCER":
+            message = (
+                f"Món '{product_name}' chưa có trong danh mục và chưa khai báo định mức nguyên liệu nên không thể bán. "
+                f"Hãy thêm '{product_name}' vào danh mục (loại thành phẩm) và khai báo định mức nguyên liệu trước."
+            )
+        else:
+            message = (
+                f"Sản phẩm '{product_name}' chưa có trong danh mục và chưa từng nhập kho nên không thể bán. "
+                f"Hãy nhập hàng '{product_name}' trước (ví dụ: \"nhập 10 {entities.get('unit') or 'cái'} {product_name} giá ...\")."
+            )
         return {"response": {
             "success": False,
             "status": "product_not_found",
             "intent": intent,
             "product_name": product_name,
-            "message": (
-                f"Sản phẩm '{product_name}' chưa có trong danh mục và chưa từng nhập kho nên không thể bán. "
-                f"Hãy nhập hàng '{product_name}' trước (ví dụ: \"nhập 10 {entities.get('unit') or 'cái'} {product_name} giá ...\")."
-            ),
+            "message": message,
         }}
 
     from app.services.permission_service import PermissionService

@@ -1,6 +1,7 @@
 from typing import List, Dict, Any, Optional
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
+from app.configs.permissions import PERMISSION_CODES
 from app.repositories.rbac_repository import RBACRepository
 from app.services.permission_service import PermissionService, UserAccess
 from app.schemas.rbac_schema import (
@@ -120,8 +121,16 @@ class RBACService:
         if req.permission_ids is not None:
             perms = RBACRepository.get_permissions_by_ids(db, req.permission_ids)
             current_codes = {p.code for p in role.permissions}
+            # Vai trò ADMIN cố định toàn quyền: không ai được thêm / bớt quyền, kể cả ADMIN (kể cả gọi thẳng API)
+            if role.role_name.upper() == "ADMIN" and {p.code for p in perms} & PERMISSION_CODES != current_codes & PERMISSION_CODES:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Vai trò hệ thống ADMIN là cố định, không được thay đổi quyền"
+                )
+            if role.role_name.upper() == "ADMIN":
+                perms = None
             # Chỉ kiểm tra quyền được THÊM; bỏ bớt quyền thì luôn được phép
-            _check_can_grant(actor, [p.code for p in perms if p.code not in current_codes])
+            _check_can_grant(actor, [p.code for p in perms or [] if p.code not in current_codes])
 
         updated = RBACRepository.update_role(
             db=db,

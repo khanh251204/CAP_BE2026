@@ -160,7 +160,7 @@ class BanHangHandler:
             if stock_result.get("status") != "product_not_found":
                 stock_result.setdefault("intent", intent)
                 return stock_result
-            # Sản phẩm / dịch vụ chưa có: PRODUCER & SERVICE được thêm mới khi xác nhận
+            # Sản phẩm / dịch vụ chưa có: chỉ SERVICE được thêm mới khi xác nhận
             found_bt = business_type or stock_result.get("business_type")
             prepared = prepare_new_product(FLOW_SALE, intent, user_id, product_name, entities, found_bt)
             if "response" in prepared:

@@ -58,6 +58,20 @@ class ProductInventoryService:
             )
         delta = qty_after - qty_before
 
+        # Không chênh lệch: không tạo bản ghi biến động kho thừa
+        if delta == 0:
+            min_qty = Decimal(str(product.min_quantity)) if product.min_quantity is not None else Decimal("0.0")
+            result = {
+                "product_id": product.product_id,
+                "quantity_before": float(qty_before),
+                "quantity_after": float(qty_after),
+                "delta": 0.0,
+                "status": "Còn hàng" if qty_after > min_qty and qty_after > Decimal("0.0") else "Hết hàng",
+                "message": "Số lượng không thay đổi",
+            }
+            db.rollback()  # nhả khóa dòng sản phẩm
+            return result
+
         inv_type = reason.upper() if reason else "ADJUSTMENT"
         if inv_type not in ["ADJUSTMENT", "DAMAGE"]:
             inv_type = "ADJUSTMENT"
@@ -71,7 +85,7 @@ class ProductInventoryService:
             unit=product.default_unit or "",
             quantity_before=qty_before,
             quantity_after=qty_after,
-            note=note or "Kiểm kho định kỳ",
+            note=(note or "").strip() or "Kiểm kho định kỳ",
         )
 
         db.commit()

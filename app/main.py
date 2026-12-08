@@ -117,6 +117,13 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.error(f"[AiSubscriptionReminderScheduler] Start error: {e}")
 
+    # 8. Nạp sẵn model STT để câu nói đầu tiên không phải chờ
+    try:
+        from app.services.local_whisper_service import local_whisper_service
+        local_whisper_service.preload_in_background()
+    except Exception as e:
+        logger.warning(f"[STT] Preload error: {e}")
+
     yield
 
     try:

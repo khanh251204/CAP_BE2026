@@ -12,6 +12,7 @@ import re
 from app.services.closing.closing_guard import PERIOD_CLOSED_CODE, is_period_closed_message
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     UploadFile,
     File,
     Depends,
@@ -65,7 +66,8 @@ async def voice_transaction(
     request: AnalysisRequest,
     current_user_id: int = Depends(
         get_current_user_id
-    )
+    ),
+    background_tasks: BackgroundTasks = None,
 ):
 
     try:
@@ -140,7 +142,8 @@ async def voice_transaction(
                 except Exception as ex:
                     logger.warning(f"Lỗi cập nhật VoiceRecord analysis: {ex}")
 
-            await asyncio.to_thread(_sync_update_vr)
+            # Chạy sau khi đã trả kết quả (đúng thứ tự thêm), người dùng không phải chờ ghi DB
+            background_tasks.add_task(_sync_update_vr)
 
         # Ghi SystemLog (step=LLM) đo token & độ trễ của mỗi giao dịch AI (chạy nền, không làm chậm response)
         analysis_data = result.get("analysis") if isinstance(result, dict) else None
@@ -188,7 +191,7 @@ async def voice_transaction(
                 except Exception as ex:
                     logger.debug(f"Không ghi được SystemLog token LLM: {ex}")
 
-            await asyncio.to_thread(_log_llm_token_usage)
+            background_tasks.add_task(_log_llm_token_usage)
 
         mcp_res_top = result.get("mcp_result") if isinstance(result, dict) else None
         is_ai_failed = bool(

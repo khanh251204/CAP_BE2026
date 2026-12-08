@@ -21,6 +21,13 @@ class RegisterRequest(BaseModel):
         if not self.fullName or not self.fullName.strip():
             raise ValueError("Họ và tên không được để trống hoặc chỉ chứa khoảng trắng")
         self.fullName = self.fullName.strip()
+        if len(self.fullName) < 2:
+            raise ValueError("Họ và tên phải có ít nhất 2 ký tự")
+        self.province = self.province.strip()
+        if len(self.province) < 2:
+            raise ValueError("Tỉnh/thành phố phải có ít nhất 2 ký tự")
+        if len(str(self.email).split("@")[0]) > 64:
+            raise ValueError("Phần trước @ của email tối đa 64 ký tự")
         _reject_markup(self.fullName, "Họ và tên")
         _reject_markup(self.province, "Tỉnh / thành phố")
         _reject_markup(self.storeName, "Tên cửa hàng")
@@ -33,6 +40,8 @@ class RegisterRequest(BaseModel):
             if not self.businessField or not self.businessField.strip():
                 raise ValueError("Lĩnh vực kinh doanh là bắt buộc")
 
+        self.businessField = (self.businessField or "").strip() or None
+        if self.businessField:
             allowed_types = {"RESELLER", "PRODUCER", "SERVICE"}
             clean_type = self.businessField.strip().upper()
             if clean_type not in allowed_types:
