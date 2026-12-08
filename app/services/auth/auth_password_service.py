@@ -73,6 +73,13 @@ def _generate_new_password(length: int = 10) -> str:
     return "".join(chars)
 
 
+# Một câu duy nhất cho mọi trường hợp (không lộ email nào có tài khoản)
+FORGOT_PASSWORD_MESSAGE = (
+    "Nếu email có tài khoản dùng mật khẩu, mã OTP sẽ được gửi đến email. "
+    "Nếu bạn đăng ký bằng Google, hãy đăng nhập bằng nút \"Đăng nhập với Google\"."
+)
+
+
 def send_auth_otp(db: Session, data: SendOTPRequest):
     email = normalize_email(data.email)
     user = get_user_by_email(db, email)
@@ -86,23 +93,13 @@ def send_auth_otp(db: Session, data: SendOTPRequest):
     if data.purpose == FORGOT_PASSWORD:
         response = {
             "success": True,
-            "message": "Nếu email tồn tại trong hệ thống, mã OTP sẽ được gửi đến email.",
+            "message": FORGOT_PASSWORD_MESSAGE,
             "otpExpiresIn": OTP_EXPIRE_MINUTES * 60,
             "resendCountdown": OTP_RESEND_COOLDOWN_SECONDS
         }
-        if not user:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Email này chưa được đăng ký tài khoản"
-            )
-        # Tài khoản chỉ đăng ký bằng Google: không có mật khẩu để quên -> báo rõ thay vì
-        # giả vờ đã gửi mã
-        if not user.password_hash and user.google_id:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Email này đăng nhập bằng Google nên không dùng Quên mật khẩu. Vui lòng đăng nhập bằng nút \"Đăng nhập với Google\"."
-            )
-        if not user.password_hash or not user.is_verified:
+        # Chống dò tài khoản: email chưa đăng ký, chỉ dùng Google, chưa xác thực hay đã bị khóa
+        # đều nhận cùng một phản hồi như email hợp lệ
+        if not user or not user.password_hash or not user.is_verified:
             return response
         # Admin khóa: không gửi OTP (khóa do sai mật khẩu thì vẫn được đặt lại mật khẩu)
         if is_locked(user) and not is_locked_by_failed_logins(user):
@@ -125,7 +122,7 @@ def send_auth_otp(db: Session, data: SendOTPRequest):
         if data.purpose == FORGOT_PASSWORD:
             return {
                 "success": True,
-                "message": "Nếu email tồn tại trong hệ thống, mã OTP sẽ được gửi đến email.",
+                "message": FORGOT_PASSWORD_MESSAGE,
                 **otp_info
             }
 
@@ -143,7 +140,7 @@ def send_auth_otp(db: Session, data: SendOTPRequest):
         if data.purpose == FORGOT_PASSWORD and exc.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
             return {
                 "success": True,
-                "message": "Nếu email tồn tại trong hệ thống, mã OTP sẽ được gửi đến email.",
+                "message": FORGOT_PASSWORD_MESSAGE,
                 "otpExpiresIn": OTP_EXPIRE_MINUTES * 60,
                 "resendCountdown": OTP_RESEND_COOLDOWN_SECONDS
             }

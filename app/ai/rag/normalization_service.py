@@ -380,6 +380,39 @@ class NormalizationService:
             repl_k_ruoi, normalized_text, flags=re.IGNORECASE
         )
 
+        # 4b. Viết/nói tắt hàng trăm đồng: "25k5" -> 25500
+        normalized_text = re.sub(
+            r"(?<![\wÀ-ỹ.,])(\d+)k(\d)(?![\wÀ-ỹ])",
+            lambda m: _rec(m.group(0), int(m.group(1)) * 1000 + int(m.group(2)) * 100),
+            normalized_text, flags=re.IGNORECASE
+        )
+
+        # 4c. "X chục nghìn / triệu": "năm chục nghìn" -> 50000, "2 chục triệu" -> 20000000
+        def repl_chuc_tien(m):
+            x = self._parse_leading_int(m.group(1))
+            if x is None:
+                return m.group(0)
+            scale = 1_000_000 if m.group(2).lower() in ("triệu", "tr") else 1_000
+            return _rec(m.group(0), x * 10 * scale)
+
+        normalized_text = re.sub(
+            rf"(?<![\wÀ-ỹ.,]){num_tok}\s*chục\s*(nghìn|ngàn|k|triệu|tr)(?:\s*đồng)?(?![\wÀ-ỹ])",
+            repl_chuc_tien, normalized_text, flags=re.IGNORECASE
+        )
+
+        # 4d. "X trăm Y nghìn" (Y là một chữ số): "hai trăm năm nghìn" -> 250000, cùng cách hiểu với mục 6
+        def repl_tram_y_nghin(m):
+            x = self._parse_leading_int(m.group(1))
+            y = _BASE_UNITS.get(m.group(2).lower()) if not m.group(2).isdigit() else int(m.group(2))
+            if x is None or y is None:
+                return m.group(0)
+            return _rec(m.group(0), x * 100_000 + y * 10_000)
+
+        normalized_text = re.sub(
+            rf"(?<![\wÀ-ỹ.,]){num_tok}\s*trăm\s+([1-9]|hai|ba|bốn|tư|năm|lăm|sáu|bảy|bẩy|tám|chín)\s*(?:nghìn|ngàn|k)(?:\s*đồng)?(?![\wÀ-ỹ])",
+            repl_tram_y_nghin, normalized_text, flags=re.IGNORECASE
+        )
+
         # 5. X trăm nghìn / X trăm ngàn -> X * 100.000 đồng
         def repl_tram_nghin(m):
             x = self._parse_leading_int(m.group(1))
@@ -656,6 +689,21 @@ class NormalizationService:
         normalized_text = re.sub(
             rf"(?<![\wÀ-ỹ])({num_or_word})\s+({self._QTY_UNITS})\s+rưỡi(?![\wÀ-ỹ])",
             repl_ruoi, normalized_text, flags=re.IGNORECASE
+        )
+
+        # 3b. "<num> ký <d> lạng" -> "<num>.<d> kg" ("2 ký 3 lạng thịt" -> "2.3 kg thịt")
+        def repl_ky_lang(m):
+            n = _parse_int_or_vi(m.group(1))
+            d = self._VI_SUBDIGIT.get(m.group(2).lower().strip())
+            if n is None or d is None:
+                return m.group(0)
+            res = f"{n}.{d} kg"
+            changes[m.group(0)] = res
+            return res
+
+        normalized_text = re.sub(
+            rf"(?<![\wÀ-ỹ])({num_or_word})\s+(?:kg|ký|kí|cân)\s+(mốt|hai|ba|bốn|tư|năm|lăm|sáu|bảy|bẩy|tám|chín|[1-9])\s+lạng(?![\wÀ-ỹ])",
+            repl_ky_lang, normalized_text, flags=re.IGNORECASE
         )
 
         # 4. "<num> <weight/vol unit> mốt|<1..9>" -> "<num>.<d> <unit>" (vd: "1 kí mốt" -> "1.1 kg", "2 kí hai" -> "2.2 kg")
