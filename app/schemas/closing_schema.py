@@ -80,6 +80,18 @@ class ClosingStatusUpdateRequest(BaseModel):
     reason: Optional[str] = None
 
 
+class ClosingScheduleItem(BaseModel):
+    period_type: str
+    closing_time: str
+    enabled: bool
+
+
+class ClosingScheduleUpdate(BaseModel):
+    period_type: str
+    closing_time: Optional[str] = None  # Format "HH:MM:SS" or "HH:MM"
+    enabled: Optional[bool] = None
+
+
 class ClosingSettingResponse(BaseModel):
     setting_id: int
     user_id: int
@@ -90,9 +102,11 @@ class ClosingSettingResponse(BaseModel):
     report_channel: str
     timezone: str
     is_active: bool
+    schedules: List[ClosingScheduleItem] = Field(default_factory=list)
 
 
 class ClosingSettingUpdateRequest(BaseModel):
+    schedules: Optional[List[ClosingScheduleUpdate]] = None
     period_type: Optional[str] = None
     closing_time: Optional[str] = None  # Format "HH:MM:SS" or "HH:MM"
     auto_close: Optional[bool] = None
