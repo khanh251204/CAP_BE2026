@@ -175,13 +175,8 @@ async def _run_stt_pipeline(
                 c_res = upload_voice_audio(audio_bytes, orig_name)
                 uploaded_url = c_res.get("secure_url") or c_res.get("url")
                 if uploaded_url and v_id is not None:
-                    from app.configs.database import SessionLocal
-                    from app.models.voice_record_model import VoiceRecord
-                    with SessionLocal() as bg_db:
-                        rec = bg_db.query(VoiceRecord).filter(VoiceRecord.voice_id == v_id).first()
-                        if rec:
-                            rec.audio_path = uploaded_url
-                            bg_db.commit()
+                    from app.services.voice_record_service import set_voice_record_audio_path
+                    set_voice_record_audio_path(v_id, uploaded_url)
             except Exception as ce:
                 logger.warning(f"Lỗi khi upload Cloudinary nền cho STT: {ce}")
 

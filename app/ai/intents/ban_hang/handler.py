@@ -7,10 +7,7 @@ from app.ai.mcp.client import call_mcp_tool, normalize_mcp_result
 from app.services.new_product_service import FLOW_SALE, NEW_PRODUCT_KEY
 from app.services.new_customer_service import NEW_CUSTOMER_KEY, new_customer_question
 from app.configs.database import get_db_session
-from app.repositories.inventory.inventory_lookup_repo import (
-    InventoryLookupRepository,
-    AmbiguousMatchError,
-)
+from app.services.draft_lookup_service import AmbiguousMatchError, DraftLookupService
 from app.services.sales_policy import (
     STRICT,
     MADE_TO_ORDER,
@@ -74,7 +71,7 @@ def _lookup_customer(user_id: int, customer_name: str) -> tuple:
     """Tìm khách hàng của user (không tự tạo mới). Trả về (id, name) hoặc ném AmbiguousMatchError."""
     db = get_db_session()
     try:
-        customer = InventoryLookupRepository(db).get_customer_by_name(user_id, str(customer_name))
+        customer = DraftLookupService.find_customer(db, user_id, customer_name)
         if customer:
             return customer.customer_id, customer.customer_name
         return None, None

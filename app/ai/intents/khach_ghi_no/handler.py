@@ -2,7 +2,7 @@ from typing import Any
 
 from app.ai.mcp.client import call_mcp_tool, normalize_mcp_result
 from app.configs.database import get_db_session
-from app.repositories.inventory.inventory_lookup_repo import AmbiguousMatchError, InventoryLookupRepository
+from app.services.draft_lookup_service import AmbiguousMatchError, DraftLookupService
 from app.ai.intents.missing_info import ambiguous_partner
 from app.services.new_customer_service import NEW_CUSTOMER_KEY, new_customer_question
 from .validator import validate
@@ -197,7 +197,7 @@ class KhachGhiNoHandler:
             db = get_db_session()
             try:
                 try:
-                    db_customer = InventoryLookupRepository(db).get_customer_by_name(user_id, str(customer_name))
+                    db_customer = DraftLookupService.find_customer(db, user_id, customer_name)
                 except AmbiguousMatchError as amb:
                     return ambiguous_partner(intent, "customer", amb)
 

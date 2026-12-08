@@ -1,6 +1,9 @@
+import logging
 from typing import Optional, Dict, Any
 from sqlalchemy.orm import Session
 from app.models.voice_record_model import VoiceRecord
+
+logger = logging.getLogger(__name__)
 
 
 def create_voice_record(
@@ -134,3 +137,69 @@ def mark_voice_record_rejected(
         pass
 
     return True
+
+
+def apply_agent_result(voice_id: int, user_id: int, result: Dict[str, Any], nlp_elapsed_s: float) -> None:
+    """Ghi kết quả phân tích của AI (ý định, thời gian, token, trạng thái) vào Voice_Record."""
+    try:
+        from app.configs.database import SessionLocal
+        with SessionLocal() as db_session:
+            v_rec = db_session.query(VoiceRecord).filter(VoiceRecord.voice_id == voice_id).first()
+            if v_rec:
+                v_rec.intent = result.get("intent")
+                # Lưu riêng thời gian STT ban đầu để không bị cộng đúp nếu gọi lại với cùng voice_id
+                prev_llm = v_rec.llm_output if isinstance(v_rec.llm_output, dict) else {}
+                prev_timing = prev_llm.get("_pipeline_timing") if isinstance(prev_llm.get("_pipeline_timing"), dict) else {}
+                if "stt_s" in prev_timing:
+                    stt_s = float(prev_timing["stt_s"])
+                else:
+                    raw_pt = float(v_rec.processing_time) if v_rec.processing_time is not None else 0.0
+                    stt_s = (raw_pt / 1000.0) if raw_pt > 100.0 else raw_pt
+
+                total_pipeline_s = round(stt_s + nlp_elapsed_s, 3)
+                v_rec.processing_time = total_pipeline_s
+
+                # Cộng dồn token với lần phân tích ở bước STT trước đó (cùng giao dịch)
+                from app.ai.token_usage import merge_usage
+                merged_llm = merge_usage(v_rec.llm_output, result.get("analysis"))
+                if isinstance(merged_llm, dict):
+                    merged_llm["_pipeline_timing"] = {
+                        "stt_s": round(stt_s, 3),
+                        "nlp_s": round(nlp_elapsed_s, 3),
+                        "total_s": total_pipeline_s,
+                        "stt_ms": int(round(stt_s * 1000)),
+                        "nlp_ms": int(round(nlp_elapsed_s * 1000)),
+                        "total_ms": int(round(total_pipeline_s * 1000)),
+                    }
+                v_rec.llm_output = merged_llm
+                if not v_rec.user_id:
+                    v_rec.user_id = user_id
+                mcp_res = result.get("mcp_result") if isinstance(result, dict) else None
+                if not result.get("success") or (
+                    isinstance(mcp_res, dict)
+                    and (mcp_res.get("success") is False or mcp_res.get("status") in ("error", "need_information"))
+                ):
+                    v_rec.status = "FAILED"
+                    err_msg = (mcp_res.get("message") if isinstance(mcp_res, dict) else None) or result.get("message")
+                    if err_msg:
+                        v_rec.error_message = str(err_msg)
+                elif (
+                    isinstance(mcp_res, dict)
+                    and mcp_res.get("status") != "waiting_confirmation"
+                    and mcp_res.get("success") is True
+                ):
+                    v_rec.status = "SUCCESS"
+                db_session.commit()
+    except Exception as ex:
+        logger.warning(f"Lỗi cập nhật VoiceRecord analysis: {ex}")
+
+
+def set_voice_record_audio_path(voice_id: int, audio_url: str) -> None:
+    """Gắn đường dẫn file ghi âm sau khi tải lên xong (chạy nền)."""
+    from app.configs.database import SessionLocal
+
+    with SessionLocal() as db:
+        record = db.query(VoiceRecord).filter(VoiceRecord.voice_id == voice_id).first()
+        if record:
+            record.audio_path = audio_url
+            db.commit()

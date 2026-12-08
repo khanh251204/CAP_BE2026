@@ -36,11 +36,11 @@ def _positive(value: Any) -> bool:
 def user_units_hint(user_id: int) -> str:
     """Gợi ý đơn vị tính từ danh mục của user, vd: "lon, thùng, kg". Chưa có thì dùng ví dụ chung."""
     from app.configs.database import get_db_session
-    from app.repositories.inventory.inventory_lookup_repo import InventoryLookupRepository
+    from app.services.draft_lookup_service import DraftLookupService
 
     db = get_db_session()
     try:
-        units = InventoryLookupRepository(db).get_user_units(user_id)
+        units = DraftLookupService.get_user_units(db, user_id)
     except Exception:
         units = []
     finally:

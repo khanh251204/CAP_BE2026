@@ -9,6 +9,7 @@ import traceback
 
 from typing import Any, Optional
 import re
+from app.services.voice_record_service import apply_agent_result
 from app.services.closing.closing_guard import PERIOD_CLOSED_CODE, is_period_closed_message
 from fastapi import (
     APIRouter,
@@ -88,62 +89,10 @@ async def voice_transaction(
         input_method_val = "VOICE" if is_voice else "MANUAL"
 
         if request.voice_id:
-            def _sync_update_vr():
-                try:
-                    from app.models.voice_record_model import VoiceRecord
-                    from app.configs.database import SessionLocal
-                    with SessionLocal() as db_session:
-                        v_rec = db_session.query(VoiceRecord).filter(VoiceRecord.voice_id == request.voice_id).first()
-                        if v_rec:
-                            v_rec.intent = result.get("intent")
-                            # Lưu riêng thời gian STT ban đầu để không bị cộng đúp nếu gọi lại với cùng voice_id
-                            prev_llm = v_rec.llm_output if isinstance(v_rec.llm_output, dict) else {}
-                            prev_timing = prev_llm.get("_pipeline_timing") if isinstance(prev_llm.get("_pipeline_timing"), dict) else {}
-                            if "stt_s" in prev_timing:
-                                stt_s = float(prev_timing["stt_s"])
-                            else:
-                                raw_pt = float(v_rec.processing_time) if v_rec.processing_time is not None else 0.0
-                                stt_s = (raw_pt / 1000.0) if raw_pt > 100.0 else raw_pt
-
-                            total_pipeline_s = round(stt_s + nlp_elapsed_s, 3)
-                            v_rec.processing_time = total_pipeline_s
-
-                            # Cộng dồn token với lần phân tích ở bước STT trước đó (cùng giao dịch)
-                            from app.ai.token_usage import merge_usage
-                            merged_llm = merge_usage(v_rec.llm_output, result.get("analysis"))
-                            if isinstance(merged_llm, dict):
-                                merged_llm["_pipeline_timing"] = {
-                                    "stt_s": round(stt_s, 3),
-                                    "nlp_s": round(nlp_elapsed_s, 3),
-                                    "total_s": total_pipeline_s,
-                                    "stt_ms": int(round(stt_s * 1000)),
-                                    "nlp_ms": int(round(nlp_elapsed_s * 1000)),
-                                    "total_ms": int(round(total_pipeline_s * 1000)),
-                                }
-                            v_rec.llm_output = merged_llm
-                            if not v_rec.user_id:
-                                v_rec.user_id = current_user_id
-                            mcp_res = result.get("mcp_result") if isinstance(result, dict) else None
-                            if not result.get("success") or (
-                                isinstance(mcp_res, dict)
-                                and (mcp_res.get("success") is False or mcp_res.get("status") in ("error", "need_information"))
-                            ):
-                                v_rec.status = "FAILED"
-                                err_msg = (mcp_res.get("message") if isinstance(mcp_res, dict) else None) or result.get("message")
-                                if err_msg:
-                                    v_rec.error_message = str(err_msg)
-                            elif (
-                                isinstance(mcp_res, dict)
-                                and mcp_res.get("status") != "waiting_confirmation"
-                                and mcp_res.get("success") is True
-                            ):
-                                v_rec.status = "SUCCESS"
-                            db_session.commit()
-                except Exception as ex:
-                    logger.warning(f"Lỗi cập nhật VoiceRecord analysis: {ex}")
-
             # Chạy sau khi đã trả kết quả (đúng thứ tự thêm), người dùng không phải chờ ghi DB
-            background_tasks.add_task(_sync_update_vr)
+            background_tasks.add_task(
+                apply_agent_result, request.voice_id, current_user_id, result, nlp_elapsed_s
+            )
 
         # Ghi SystemLog (step=LLM) đo token & độ trễ của mỗi giao dịch AI (chạy nền, không làm chậm response)
         analysis_data = result.get("analysis") if isinstance(result, dict) else None

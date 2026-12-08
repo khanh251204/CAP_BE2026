@@ -87,6 +87,8 @@ async def upload_product_image_route(
     user_id: int = Depends(get_current_user_id),
 ):
     from app.services.permission_service import PermissionService
+    if PermissionService.get_user_access(user_id).is_locked:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tài khoản đã bị tạm khóa")
     if not (
         PermissionService.has_permission(user_id, "product:create")
         or PermissionService.has_permission(user_id, "product:update")

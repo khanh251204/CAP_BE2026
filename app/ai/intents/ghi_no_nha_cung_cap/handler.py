@@ -2,7 +2,7 @@ from typing import Any
 from datetime import datetime
 
 from app.configs.database import get_db_session
-from app.repositories.inventory.inventory_lookup_repo import AmbiguousMatchError, InventoryLookupRepository
+from app.services.draft_lookup_service import AmbiguousMatchError, DraftLookupService
 from app.services.new_supplier_service import NEW_SUPPLIER_KEY, new_supplier_question
 from app.ai.intents.missing_info import ambiguous_partner, first_value, is_not_positive
 from .validator import validate
@@ -110,7 +110,7 @@ class GhiNoNhaCungCapHandler:
             db = get_db_session()
             try:
                 try:
-                    db_supplier = InventoryLookupRepository(db).get_supplier_by_name_strict(user_id, str(supplier_name))
+                    db_supplier = DraftLookupService.find_supplier(db, user_id, supplier_name)
                 except AmbiguousMatchError as amb:
                     return ambiguous_partner(intent, "supplier", amb)
                 if db_supplier:

@@ -2,9 +2,8 @@ from typing import Any
 from decimal import Decimal
 
 from app.configs.database import get_db_session
-from app.repositories.inventory.inventory_lookup_repo import AmbiguousMatchError, InventoryLookupRepository
+from app.services.draft_lookup_service import AmbiguousMatchError, DraftLookupService
 from app.services.account_service import AccountService
-from app.repositories.debt_repository import DebtRepository
 from app.ai.intents.missing_info import ambiguous_partner, first_value
 from .validator import validate
 from .payload import build_payload
@@ -89,7 +88,7 @@ class ThuNoKhachHandler:
             # 1. Tìm customer_id nếu chưa có
             if not customer_id:
                 try:
-                    db_customer = InventoryLookupRepository(db).get_customer_by_name(user_id, str(customer_name))
+                    db_customer = DraftLookupService.find_customer(db, user_id, customer_name)
                 except AmbiguousMatchError as amb:
                     return ambiguous_partner(intent, "customer", amb)
                 if not db_customer:
@@ -122,12 +121,7 @@ class ThuNoKhachHandler:
 
             # 3. Kiểm tra công nợ đang mở
             if debt_id:
-                debt = DebtRepository.get_debt_by_id_and_user(
-                    debt_id=int(debt_id),
-                    user_id=user_id,
-                    db=db,
-                    direction="RECEIVABLE"
-                )
+                debt = DraftLookupService.get_debt(db, user_id, int(debt_id), "RECEIVABLE")
                 if not debt:
                     return {
                         "success": False,
@@ -147,12 +141,7 @@ class ThuNoKhachHandler:
                         "message": f"Số tiền thu ({amount:,.0f}đ) vượt quá số nợ còn lại ({float(rem):,.0f}đ) của khoản nợ #{debt_id}."
                     }
             else:
-                open_debts = DebtRepository.get_open_debts_by_customer_and_user(
-                    db=db,
-                    customer_id=customer_id,
-                    user_id=user_id,
-                    direction="RECEIVABLE",
-                )
+                open_debts = DraftLookupService.get_open_customer_debts(db, user_id, customer_id)
                 if not open_debts:
                     return {
                         "success": False,

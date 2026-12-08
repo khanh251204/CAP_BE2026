@@ -241,6 +241,17 @@ def google_login(db: Session, data: GoogleLoginRequest):
         )
 
 
+def _assert_not_locked(user) -> None:
+    if is_locked(user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Tài khoản đã bị tạm khóa. Vui lòng đăng nhập lại để xác minh email mở khóa, "
+                "hoặc liên hệ quản trị viên."
+            )
+        )
+
+
 def refresh_access_token(db: Session, token: str):
     try:
         result = rotate_refresh_token(db=db, token=token)
@@ -257,6 +268,9 @@ def refresh_access_token(db: Session, token: str):
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Tài khoản chưa được xác thực"
             )
+
+        # Tài khoản đang bị khóa (do admin hoặc sai mật khẩu) không được làm mới phiên
+        _assert_not_locked(user)
 
         access = create_access_session(user)
         # Tự động dọn dẹp các token hết hạn / revoked thừa trong database
@@ -315,6 +329,8 @@ def get_current_user(db: Session, payload: dict):
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Người dùng không tồn tại"
         )
+
+    _assert_not_locked(user)
 
     return {
         "success": True,
