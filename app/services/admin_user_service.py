@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.models.user_model import User
 from app.repositories.admin_user_repository import AdminUserRepository
 from app.repositories.refresh_token_repository import revoke_all_user_refresh_tokens
+from app.services.fcm_service import FCMService
 from app.schemas.admin_user_schema import (
     AdminUserPagination,
     AdminUserListItem,
@@ -281,6 +282,7 @@ class AdminUserService:
             # Vô hiệu hóa toàn bộ refresh token hiện có của user này để ngắt phiên đăng nhập
             revoke_all_user_refresh_tokens(db, user_id=user.user_id, revoked_at=datetime.utcnow())
             db.commit()
+            FCMService.unregister_all_user_tokens(user.user_id)
             db.refresh(user)
             # Trạng thái khóa được kiểm tra ở mỗi request -> xóa cache để có hiệu lực ngay
             PermissionService.clear_cache(user.user_id)

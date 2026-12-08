@@ -18,6 +18,7 @@ class SupplierDebtController:
         transaction_id: Optional[int] = None,
         note: Optional[str] = None,
         input_method: Optional[str] = "MANUAL",
+        transaction_date: Optional[datetime] = None,
     ) -> Dict[str, Any]:
         res = DebtService.create_supplier_debt(
             db=db,
@@ -27,9 +28,10 @@ class SupplierDebtController:
             transaction_id=transaction_id,
             note=note,
             input_method=input_method,
+            transaction_date=transaction_date,
         )
         try:
-            trigger_report_update(user_id=user_id, affected=["debt", "payable"])
+            trigger_report_update(user_id=user_id, affected=["debt", "payable", "expense"])
         except Exception:
             pass
         return res

@@ -80,6 +80,7 @@ class GhiNoNhaCungCapInput(BaseModel):
     )
     note: Optional[str] = Field(None, description="Ghi chú công nợ")
     input_method: Optional[str] = Field("MANUAL", description="Phương thức nhập theo ERD: 'VOICE' | 'MANUAL'")
+    date: Optional[str] = Field(None, description="Ngày phát sinh hoá đơn (vd '25/11'); bỏ trống = hôm nay")
 
 
 class GhiNoNhaCungCapOutput(BaseModel):

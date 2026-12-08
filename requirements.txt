@@ -39,7 +39,8 @@ uvicorn==0.52.1
 watchfiles==1.2.0
 websockets==17.0.1
 cloudinary==1.46.2
-mcp>=1.0.0
+# mcp 2.x đổi FastMCP thành MCPServer làm app không khởi động được
+mcp>=1.0.0,<2
 pydantic-settings>=2.0.0
 alembic>=1.13.0
 redis>=5.0.0

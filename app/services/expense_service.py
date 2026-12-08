@@ -1,4 +1,5 @@
 import logging
+import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Optional, Dict, Any, List
@@ -30,6 +31,20 @@ COMMON_EXPENSE_KEYWORDS = {
     "xăng": "Chi phí khác",
     "xăng xe": "Chi phí khác",
 }
+
+# Khoản nợ NCC thực chất là CHI PHÍ (hoá đơn dịch vụ), khác nợ tiền hàng.
+# "điện" / "nước" / "nhà" đi với rất nhiều tên hàng ("tiền nước mía", "tiền nhà cung cấp") nên chỉ nhận
+# khi sau đó là hết câu, thời gian, số tiền hoặc từ chỉ nơi dùng; còn lại coi là nợ tiền hàng.
+_BILL_END = r"(?=$| ?[|,.;]| tháng| kỳ| quý| \d| của| còn| hết| sinh hoạt| cửa hàng| quán)"
+_OPERATING_BILL_PATTERNS = [
+    (r"(?:cước|hóa đơn|hoá đơn) điện thoại", "điện thoại"),
+    (rf"(?:tiền|hóa đơn|hoá đơn) điện(?:{_BILL_END}| nước)|điện lực", "tiền điện"),
+    (rf"(?:tiền|hóa đơn|hoá đơn) nước(?:{_BILL_END}| máy{_BILL_END})|cấp nước", "tiền nước"),
+    (rf"mặt bằng|tiền thuê nhà|tiền nhà(?:{_BILL_END}| trọ)", "mặt bằng"),
+    (r"(?:tiền|cước|hóa đơn|hoá đơn) (?:internet|mạng|wifi)", "internet"),
+    (r"tiền lương(?! thực)|lương nhân viên", "lương"),
+    (r"(?:tiền|phí|cước) (?:vận chuyển|ship)", "vận chuyển"),
+]
 
 
 class ExpenseService:
@@ -94,6 +109,17 @@ class ExpenseService:
                     return cat
 
         return next((c for c in categories if "chi phí khác" in c.category_name.lower()), None)
+
+    @classmethod
+    def match_operating_bill(
+        cls, db: Session, user_id: int, note: Optional[str], supplier_name: Optional[str] = None
+    ) -> Optional[Category]:
+        """Danh mục chi cho khoản nợ hoá đơn dịch vụ (điện, nước, mặt bằng...); nợ tiền hàng → None."""
+        text = " ".join(f"{note or ''} | {supplier_name or ''}".lower().split())
+        if "tiền hàng" in text:
+            return None
+        name = next((n for pattern, n in _OPERATING_BILL_PATTERNS if re.search(pattern, text)), None)
+        return cls.resolve_category(db, user_id, category_name=name) if name else None
 
     @classmethod
     def resolve_category(

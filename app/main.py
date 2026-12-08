@@ -10,6 +10,7 @@ logger = logging.getLogger(__name__)
 
 from app.configs.database import auth_db, check_db_health
 from app.configs.settings import settings
+from app.middlewares.security_middleware import RateLimitMiddleware, SecurityHeadersMiddleware
 from app.middlewares.system_log_middleware import SystemLogMiddleware
 from app.services.closing_scheduler import ClosingScheduler
 from app.services.data_lake_service import DataLakeService
@@ -162,14 +163,19 @@ ErrorHandlerService.register_exception_handlers(app)
 
 ORIGINS = settings.cors_origins_list
 
+# Thêm sau = bọc ngoài: CORS bọc ngoài RateLimit để response 429 vẫn có header CORS cho Web Admin
+app.add_middleware(RateLimitMiddleware)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["Content-Disposition", "X-Exported-Count", "X-Audio-Count", "X-Export-History-Id"],
+    expose_headers=["Retry-After", "Content-Disposition", "X-Exported-Count", "X-Audio-Count", "X-Export-History-Id"],
 )
+
+app.add_middleware(SecurityHeadersMiddleware)
 
 app.add_middleware(SystemLogMiddleware)
 

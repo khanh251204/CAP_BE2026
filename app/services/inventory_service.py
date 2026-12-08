@@ -3,7 +3,9 @@ from typing import Dict, List, Any
 from sqlalchemy.orm import Session
 from app.repositories.inventory_repo import InventoryRepository
 from app.services.debt_service import DebtService
+from app.models.customer_model import Customer
 from app.models.intent_model import Intent
+from app.models.supplier_model import Supplier
 from app.repositories.inventory.inventory_lookup_repo import AmbiguousMatchError
 from app.services.stock_status import resolve_min_quantity, stock_message, stock_status_of
 from app.services.new_product_service import (
@@ -48,6 +50,17 @@ class InventoryService:
         self.repo = InventoryRepository(db)
         # Sản phẩm được tạo mới trong giao dịch hiện tại (để thông báo sau khi commit)
         self.created_products: List[Dict[str, Any]] = []
+
+    def _foreign_partner_error(self, user_id: int, payload: Dict[str, Any], field: str):
+        """Câu báo lỗi nếu khách hàng / nhà cung cấp trong payload không phải của user này."""
+        value = payload.get(field)
+        if not value:
+            return None
+        model, label = {"customer_id": (Customer, "Khách hàng"), "supplier_id": (Supplier, "Nhà cung cấp")}[field]
+        owned = self.db.query(model).filter(getattr(model, field) == value, model.user_id == user_id).first()
+        if owned:
+            return None
+        return f"{label} #{value} không tồn tại hoặc không thuộc cửa hàng của bạn."
 
     def _resolve_payment_account(self, user_id: int, payload: Dict[str, Any], amount_paid: Decimal):
         """
@@ -204,6 +217,10 @@ class InventoryService:
         Thực hiện nghiệp vụ nhập hàng (Import Goods Transaction)
         """
         try:
+            partner_error = self._foreign_partner_error(user_id, payload, "supplier_id")
+            if partner_error:
+                return {"status": "error", "success": False, "message": partner_error}
+
             items = self._normalize_payload_items(user_id, payload, is_import=True)
             if not items:
                 return {
@@ -412,6 +429,10 @@ class InventoryService:
         Thực hiện nghiệp vụ bán hàng (Sale Goods Transaction)
         """
         try:
+            partner_error = self._foreign_partner_error(user_id, payload, "customer_id")
+            if partner_error:
+                return {"status": "error", "success": False, "message": partner_error}
+
             items = self._normalize_payload_items(user_id, payload, is_import=False)
             if not items:
                 return {

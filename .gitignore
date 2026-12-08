@@ -91,3 +91,6 @@ runtime/
 /fineturn*
 /finetune*/
 /finetune*
+
+# Env rieng cho server (chua secret)
+.env.production

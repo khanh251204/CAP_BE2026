@@ -16,6 +16,7 @@ from app.ai.mcp.debt.tools import (
     ThuNoNhaCungCapInput,
     ThuNoNhaCungCapOutput,
 )
+from app.utils.spoken_date import parse_spoken_date
 
 mcp = FastMCP("debt")
 server = mcp  # alias for client.py MCP_SERVERS consistency
@@ -107,6 +108,7 @@ def ghi_no_nha_cung_cap(input: GhiNoNhaCungCapInput, user_id: int) -> GhiNoNhaCu
             transaction_id=input.transaction_id,
             note=input.note,
             input_method=getattr(input, "input_method", "MANUAL"),
+            transaction_date=parse_spoken_date(input.date),
         )
         return GhiNoNhaCungCapOutput(**result)
     finally:

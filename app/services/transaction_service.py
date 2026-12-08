@@ -1,3 +1,4 @@
+import logging
 from math import ceil
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import desc
@@ -34,6 +35,8 @@ from app.repositories.product_repository import (
     create_product
 )
 from app.schemas.transaction_schema import TransactionCreateRequest
+
+logger = logging.getLogger(__name__)
 
 
 # ==========================================================
@@ -1139,9 +1142,7 @@ class TransactionService:
         ]
 
         from app.services.closing.closing_guard import find_transaction_closed_period, period_label
-        closed = find_transaction_closed_period(
-            db, user_id, transaction.transaction_id, transaction.transaction_date
-        )
+        closed = find_transaction_closed_period(db, user_id, transaction.transaction_id)
 
         return {
             "transaction_id": transaction.transaction_id,
@@ -1256,6 +1257,7 @@ class TransactionService:
         # 2b. Phiếu nhập kho: hàng của lần nhập này đã bán / xuất sau đó thì không cho xoá
         #     (xoá sẽ làm tồn kho âm và sai giá vốn FIFO của các đơn bán đã ghi) -> 409.
         TransactionService._assert_inbound_not_consumed(db, user_id, tx.transaction_id)
+        TransactionService._assert_no_later_debt_payments(db, user_id, tx.transaction_id)
 
         try:
             # 3. Hoàn lại tác động phụ (Side effects rollback)
@@ -1294,7 +1296,16 @@ class TransactionService:
                 db.delete(inv)
 
             # B. Hoàn lại SỐ DƯ TÀI KHOẢN (Account)
-            if tx.account_id and tx.payment_status in ("PAID", "PARTIAL") and tx.total_amount:
+            # Đơn có ghi nợ: chỉ hoàn phần đã trả ngay, không hoàn cả tổng đơn
+            created_debts = TransactionService._origin_debts(db, user_id, tx.transaction_id)
+            if created_debts:
+                cash_moved = TransactionService._paid_at_creation(tx.total_amount, created_debts)
+            elif tx.payment_status in ("PAID", "PARTIAL"):
+                cash_moved = Decimal(str(tx.total_amount or 0))
+            else:
+                cash_moved = Decimal("0")
+
+            if tx.account_id and cash_moved > 0:
                 account = (
                     db.query(Account)
                     .filter(
@@ -1304,10 +1315,7 @@ class TransactionService:
                     .first()
                 )
                 if account:
-                    # Chỉ hoàn phần đã trả lúc tạo; phần nợ còn lại chưa đi qua tài khoản
-                    amount_to_revert = TransactionService._cash_paid_at_creation(
-                        db, user_id, tx.transaction_id, Decimal(str(tx.total_amount)), tx.payment_status
-                    )
+                    amount_to_revert = cash_moved
                     is_income = False
                     if tx.category and tx.category.category_type == "INCOME":
                         is_income = True
@@ -1327,14 +1335,6 @@ class TransactionService:
 
             # C. Hoàn lại CÔNG NỢ (Debt & DebtPayment)
             # TH1: Giao dịch này tạo ra một khoản nợ (Debt)
-            created_debts = (
-                db.query(Debt)
-                .filter(
-                    Debt.transaction_id == tx.transaction_id,
-                    Debt.user_id == user_id
-                )
-                .all()
-            )
             for d in created_debts:
                 # Xóa các khoản thanh toán gắn với khoản nợ này
                 payments_on_debt = db.query(DebtPayment).filter(DebtPayment.debt_id == d.debt_id).all()
@@ -1349,13 +1349,26 @@ class TransactionService:
                 .all()
             )
             for dp in debt_payments:
-                parent_debt = db.query(Debt).filter(Debt.debt_id == dp.debt_id).first()
+                parent_debt = (
+                    db.query(Debt)
+                    .filter(Debt.debt_id == dp.debt_id, Debt.user_id == user_id)
+                    .execution_options(include_deleted=True)
+                    .first()
+                )
                 if parent_debt:
                     parent_debt.remaining_debt = Decimal(str(parent_debt.remaining_debt)) + Decimal(str(dp.amount))
                     if parent_debt.remaining_debt >= parent_debt.original_amount:
                         parent_debt.status = "UNPAID"
                     else:
                         parent_debt.status = "PARTIAL"
+                    # Đơn gốc đã bị đánh dấu theo lần thu / trả này -> trả lại trạng thái đúng
+                    origin = parent_debt.transaction
+                    if origin is not None and parent_debt.remaining_debt > 0:
+                        partly = (
+                            parent_debt.status == "PARTIAL"
+                            or TransactionService._paid_at_creation(origin.total_amount, [parent_debt]) > 0
+                        )
+                        origin.payment_status = "PARTIAL" if partly else "PENDING"
                 db.delete(dp)
 
             # D. Gỡ liên kết VoiceRecord
@@ -1493,6 +1506,54 @@ class TransactionService:
                 ),
             )
 
+    # Đơn hàng (có tiền trả ngay): đổi trạng thái thanh toán sẽ tạo / gỡ khoản nợ
+    _UPDATE_GOODS_ORDER_INTENTS = {"ban_hang", "mua_hang", "nhap_hang"}
+
+    @staticmethod
+    def _origin_debts(db: Session, user_id: int, transaction_id: int) -> list:
+        """Khoản nợ do giao dịch này sinh ra, kể cả khoản đã xoá mềm khỏi sổ nợ."""
+        return (
+            db.query(Debt)
+            .filter(Debt.transaction_id == transaction_id, Debt.user_id == user_id)
+            .execution_options(include_deleted=True)
+            .with_for_update()
+            .all()
+        )
+
+    @staticmethod
+    def _paid_at_creation(total, debts: list) -> Decimal:
+        """
+        Số tiền đã trả NGAY khi lập đơn = tổng đơn - phần ghi nợ. Chỉ số này đã vào số dư tài khoản
+        theo giao dịch gốc; các lần thu / trả nợ sau đó có giao dịch riêng.
+        """
+        owed = sum((Decimal(str(d.original_amount or 0)) for d in debts), Decimal("0"))
+        return max(Decimal(str(total or 0)) - owed, Decimal("0"))
+
+    @staticmethod
+    def _assert_no_later_debt_payments(db: Session, user_id: int, transaction_id: int) -> None:
+        """Chặn xoá đơn ghi nợ khi khoản nợ của nó đã có phiếu thu / trả riêng (409)."""
+        from fastapi import HTTPException, status
+        from app.models.debt_payment_model import DebtPayment
+
+        debt_ids = [d.debt_id for d in TransactionService._origin_debts(db, user_id, transaction_id)]
+        if not debt_ids:
+            return
+        later = [
+            tx_id for (tx_id,) in db.query(DebtPayment.transaction_id)
+            .filter(DebtPayment.debt_id.in_(debt_ids), DebtPayment.transaction_id != transaction_id)
+            .distinct().all()
+        ]
+        if later:
+            codes = ", ".join(f"#{i}" for i in sorted(later)[:3])
+            more = f" và {len(later) - 3} phiếu khác" if len(later) > 3 else ""
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Không thể xoá vì khoản nợ của đơn này đã có phiếu thu / trả nợ ({codes}{more}). "
+                    "Hãy xoá các phiếu đó trước."
+                ),
+            )
+
     @staticmethod
     def _resolve_cash_direction(category: Optional[Category], intent_name: str) -> int:
         """+1: thu tiền vào tài khoản, -1: chi tiền ra, 0: không ảnh hưởng số dư."""
@@ -1506,29 +1567,6 @@ class TransactionService:
         if intent_name in TransactionService._UPDATE_CASH_OUT_INTENTS:
             return -1
         return 0
-
-    @staticmethod
-    def _origin_debt_total(db: Session, user_id: int, transaction_id: int) -> Decimal:
-        """Tổng nợ gốc sinh ra từ chính giao dịch này (phần chưa trả lúc tạo)."""
-        debts = db.query(Debt).filter(Debt.transaction_id == transaction_id, Debt.user_id == user_id).all()
-        return sum((Decimal(str(d.original_amount or 0)) for d in debts), Decimal("0"))
-
-    @staticmethod
-    def _cash_paid_at_creation(
-        db: Session, user_id: int, transaction_id: int, total: Decimal, payment_status: Optional[str]
-    ) -> Decimal:
-        """
-        Số tiền đã đi qua tài khoản khi tạo giao dịch.
-        PARTIAL (bán / nhập trả một phần): tổng trừ phần nợ gốc gắn với giao dịch.
-        """
-        if payment_status == "PAID":
-            return total
-        if payment_status != "PARTIAL":
-            return Decimal("0")
-        owed = TransactionService._origin_debt_total(db, user_id, transaction_id)
-        if owed <= 0:
-            return total  # PARTIAL nhưng không sinh nợ (tạo tay): giữ cách tính cũ
-        return max(total - owed, Decimal("0"))
 
     @staticmethod
     def _account_effect(
@@ -1630,7 +1668,12 @@ class TransactionService:
         )
         try:
             assert_transaction_editable(db, tx, "sửa")
-            if "transaction_date" in fields and request.transaction_date is not None:
+            # Chỉ chặn khi đổi sang NGÀY khác; app gửi lại ngày cũ khi sửa nội dung
+            if (
+                "transaction_date" in fields
+                and request.transaction_date is not None
+                and (tx.transaction_date is None or request.transaction_date.date() != tx.transaction_date.date())
+            ):
                 assert_can_move_transaction_to(db, user_id, request.transaction_date)
         except ClosedPeriodError:
             db.rollback()
@@ -1649,9 +1692,6 @@ class TransactionService:
             old_account_id = tx.account_id
             old_payment_status = tx.payment_status
             old_total = Decimal(str(tx.total_amount or 0))
-            old_paid = TransactionService._cash_paid_at_creation(
-                db, user_id, tx.transaction_id, old_total, old_payment_status
-            )
             old_category = tx.category
             old_direction = TransactionService._resolve_cash_direction(old_category, intent_name)
 
@@ -1783,58 +1823,100 @@ class TransactionService:
 
             # ------------------------------------------------------
             # 8. Đồng bộ Debt (giao dịch gốc sinh ra nợ)
+            #    Giữ nguyên số đã trả ngay; phần nợ = tổng mới - số đã trả ngay
             # ------------------------------------------------------
-            origin_debts = (
-                db.query(Debt)
-                .filter(
-                    Debt.transaction_id == tx.transaction_id,
-                    Debt.user_id == user_id
-                )
-                .with_for_update()
-                .all()
+            origin_debts = TransactionService._origin_debts(db, user_id, tx.transaction_id)
+            status_changed = new_payment_status != old_payment_status
+            is_goods_order = intent_name in TransactionService._UPDATE_GOODS_ORDER_INTENTS
+            # None = đơn không ghi nợ -> số dư tính theo trạng thái thanh toán như bình thường
+            old_down = (
+                TransactionService._paid_at_creation(old_total, origin_debts) if origin_debts else None
             )
-            # Phần đã trả ngay lúc tạo (bán / nhập trả một phần) giữ nguyên; nợ gốc = tổng mới - phần đó.
-            # Giao dịch ghi nợ thuần thì phần này = 0, nợ gốc = tổng mới như trước.
-            cash_part = Decimal("0")
-            if len(origin_debts) == 1:
-                cash_part = max(old_total - Decimal(str(origin_debts[0].original_amount or 0)), Decimal("0"))
-            debt_target = new_total - cash_part
-            if origin_debts and debt_target <= 0:
-                raise ValueError(
-                    f"Tổng tiền mới ({new_total}) phải lớn hơn số tiền đã trả lúc tạo giao dịch ({cash_part})"
-                )
-            for debt in origin_debts:
-                payments = db.query(DebtPayment).filter(DebtPayment.debt_id == debt.debt_id).all()
+            new_down = old_down
+
+            if origin_debts:
+                debt_ids = [d.debt_id for d in origin_debts]
+                payments = db.query(DebtPayment).filter(DebtPayment.debt_id.in_(debt_ids)).all()
                 paid = sum((Decimal(str(p.amount or 0)) for p in payments), Decimal("0"))
 
-                if debt.direction == "RECEIVABLE" and new_customer_id != debt.customer_id:
+                settle = False
+                if status_changed:
                     if payments:
-                        raise ValueError("Khoản nợ đã có thanh toán, không thể đổi khách hàng")
-                    debt.customer_id = new_customer_id
-                elif debt.direction == "PAYABLE" and new_supplier_id != debt.supplier_id:
-                    if payments:
-                        raise ValueError("Khoản nợ đã có thanh toán, không thể đổi nhà cung cấp")
-                    debt.supplier_id = new_supplier_id
-
-                if debt_target != Decimal(str(debt.original_amount or 0)):
-                    if debt_target < paid:
                         raise ValueError(
-                            f"Tổng tiền mới ({new_total}) nhỏ hơn số tiền đã thanh toán ({paid + cash_part}), vượt giới hạn cho phép"
+                            "Khoản nợ đã có thu / trả, không thể đổi trạng thái thanh toán. "
+                            "Hãy dùng Thanh toán ở Sổ nợ"
                         )
-                    debt.original_amount = debt_target
-                    debt.remaining_debt = debt_target - paid
-                    if debt.remaining_debt == 0:
-                        debt.status = "PAID"
-                    elif paid > 0:
-                        debt.status = "PARTIAL"
-                    else:
-                        debt.status = "UNPAID"
-                    for p in payments:
-                        p.payment_percentage = (
-                            (Decimal(str(p.amount or 0)) / debt_target * 100).quantize(Decimal("0.01"))
-                            if debt_target > 0 else Decimal("0.00")
+                    if not is_goods_order and new_payment_status == "PAID":
+                        raise ValueError("Phiếu ghi nợ chưa thể đánh dấu đã trả. Hãy dùng Thanh toán ở Sổ nợ")
+                    if is_goods_order and new_payment_status == "PAID":
+                        settle = True
+                    elif is_goods_order and new_payment_status == "PENDING":
+                        new_down = Decimal("0")
+
+                if not settle:
+                    if new_total < new_down + paid:
+                        raise ValueError(
+                            f"Tổng tiền mới ({new_total}) nhỏ hơn số tiền đã thanh toán ({new_down + paid}), "
+                            "vượt giới hạn cho phép"
                         )
-                debt.updated_at = now
+                    new_owed = new_total - new_down
+                    amounts_changed = new_total != old_total or new_down != old_down
+                    if amounts_changed and len(origin_debts) > 1:
+                        raise ValueError("Giao dịch có nhiều khoản nợ, không hỗ trợ sửa số tiền")
+                    settle = new_owed == 0 and not payments
+
+                if settle:
+                    # Trả đủ ngay khi lập đơn -> không còn khoản nợ nào
+                    for debt in origin_debts:
+                        db.delete(debt)
+                    new_down = None
+                    new_payment_status = "PAID"
+                else:
+                    for debt in origin_debts:
+                        if debt.direction == "RECEIVABLE" and new_customer_id != debt.customer_id:
+                            if payments:
+                                raise ValueError("Khoản nợ đã có thanh toán, không thể đổi khách hàng")
+                            debt.customer_id = new_customer_id
+                        elif debt.direction == "PAYABLE" and new_supplier_id != debt.supplier_id:
+                            if payments:
+                                raise ValueError("Khoản nợ đã có thanh toán, không thể đổi nhà cung cấp")
+                            debt.supplier_id = new_supplier_id
+
+                        if amounts_changed:
+                            debt.original_amount = new_owed
+                            debt.remaining_debt = new_owed - paid
+                            if debt.remaining_debt == 0:
+                                debt.status = "PAID"
+                            elif paid > 0:
+                                debt.status = "PARTIAL"
+                            else:
+                                debt.status = "PARTIAL" if new_down > 0 else "UNPAID"
+                            for p in payments:
+                                p.payment_percentage = (
+                                    (Decimal(str(p.amount or 0)) / new_owed * 100).quantize(Decimal("0.01"))
+                                    if new_owed > 0 else Decimal("0.00")
+                                )
+                        debt.updated_at = now
+
+            elif is_goods_order and status_changed and new_payment_status == "PENDING" and new_total > 0:
+                # Đơn đã trả đổi thành chưa trả -> phải có khoản nợ tương ứng
+                is_sale_order = intent_name == "ban_hang"
+                if (new_customer_id if is_sale_order else new_supplier_id) is None:
+                    partner = "khách hàng" if is_sale_order else "nhà cung cấp"
+                    raise ValueError(f"Chuyển sang chưa trả cần chọn {partner} để ghi nợ")
+                db.add(Debt(
+                    transaction_id=tx.transaction_id,
+                    user_id=user_id,
+                    customer_id=new_customer_id if is_sale_order else None,
+                    supplier_id=None if is_sale_order else new_supplier_id,
+                    direction="RECEIVABLE" if is_sale_order else "PAYABLE",
+                    original_amount=new_total,
+                    remaining_debt=new_total,
+                    status="UNPAID",
+                    created_at=now,
+                    updated_at=now,
+                ))
+                new_down = Decimal("0")
 
             # ------------------------------------------------------
             # 9. Đồng bộ Debt_Payment (giao dịch thu/trả nợ)
@@ -2052,13 +2134,19 @@ class TransactionService:
             # 12. Hoàn tác & áp dụng lại Account.balance
             # ------------------------------------------------------
             new_direction = TransactionService._resolve_cash_direction(new_category, intent_name)
-            # Chỉ phần đã trả lúc tạo đi qua tài khoản (nợ gốc ở bước 8 đã cập nhật theo tổng mới)
-            db.flush()
-            new_paid = TransactionService._cash_paid_at_creation(
-                db, user_id, tx.transaction_id, new_total, new_payment_status
+            # Đơn có ghi nợ: tiền vào / ra tài khoản chỉ là phần trả ngay
+            old_effect = TransactionService._account_effect(
+                old_account_id,
+                old_payment_status if old_down is None else "PAID",
+                old_total if old_down is None else old_down,
+                old_direction,
             )
-            old_effect = TransactionService._account_effect(old_account_id, old_payment_status, old_paid, old_direction)
-            new_effect = TransactionService._account_effect(new_account_id, new_payment_status, new_paid, new_direction)
+            new_effect = TransactionService._account_effect(
+                new_account_id,
+                new_payment_status if new_down is None else "PAID",
+                new_total if new_down is None else new_down,
+                new_direction,
+            )
 
             def _lock_account(acc_id: int) -> Optional[Account]:
                 return (
@@ -2098,7 +2186,7 @@ class TransactionService:
                 tx.customer_id = new_customer_id
             if "supplier_id" in fields:
                 tx.supplier_id = new_supplier_id
-            if "payment_status" in fields:
+            if "payment_status" in fields or new_payment_status != old_payment_status:
                 tx.payment_status = new_payment_status
             if "input_text" in fields:
                 tx.input_text = request.input_text

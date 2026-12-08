@@ -3,6 +3,18 @@ from app.repositories.notification_repository import (
 )
 
 
+# Thông báo về thao tác chính người dùng vừa làm (họ đang mở app nên đã thấy kết quả):
+# chỉ lưu vào danh sách trong app, không đẩy push FCM.
+IN_APP_ONLY_TYPES = {
+    "TRANSACTION_PENDING",
+    "TRANSACTION_FAILED",
+    "TRANSACTION_ERROR",
+    "NEW_PRODUCT",
+    "REGISTER",
+    "AI_SUBSCRIPTION_SUCCESS",
+}
+
+
 class NotificationService:
 
     @staticmethod
@@ -23,7 +35,8 @@ class NotificationService:
         # Tự động đẩy Push Notification qua FCM tới điện thoại của User
         try:
             target_user = data.get("userId")
-            if target_user and str(target_user).upper() != "ALL":
+            notif_type = str(data.get("notificationType") or "").upper()
+            if target_user and str(target_user).upper() != "ALL" and notif_type not in IN_APP_ONLY_TYPES:
                 from app.services.fcm_service import FCMService
                 title = data.get("title", "VoiceCashBook")
                 body = data.get("description", "")

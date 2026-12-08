@@ -265,7 +265,8 @@ class Agent:
         # "mới trả 20k", "đưa trước 200k còn lại ghi nợ", "trả một nửa" -> số tiền / tỉ lệ đã trả (phần còn lại ghi nợ)
         if not structured:
             entities = resolve_amount_paid(intent, entities, input_to_model)
-        entities = resolve_total_price(intent, entities, input_to_model)
+        # Form "Chọn nhanh": price đã là đơn giá, không đoán lại từ câu mô tả (vẫn suy price từ total_price)
+        entities = resolve_total_price(intent, entities, None if structured else input_to_model)
         llm_payment = (analysis.get("entities") or {}).get("payment")
         paid_found = entities.get("amount_paid") is not None or entities.get("amount_paid_ratio") is not None
         if (
