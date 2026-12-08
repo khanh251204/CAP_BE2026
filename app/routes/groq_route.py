@@ -431,6 +431,7 @@ async def confirm_action(
                 "transaction_id": payload.get("transaction_id"),
                 "note": _debt_input_text(payload),
                 "input_method": payload.get("input_method", "MANUAL"),
+                "date": str(payload["date"]) if payload.get("date") else None,
             },
             "user_id": current_user_id
         })

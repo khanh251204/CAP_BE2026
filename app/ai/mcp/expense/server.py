@@ -7,6 +7,7 @@ from datetime import datetime
 from app.configs.database import get_db_session
 from app.controllers.expense_controller import ExpenseController
 from app.ai.mcp.expense.tools import CreateExpenseInput, CreateExpenseOutput
+from app.utils.spoken_date import parse_spoken_date
 
 mcp = FastMCP("expense")
 
@@ -24,22 +25,6 @@ def _normalize_payment_status(raw: Any) -> str:
     return "PAID"
 
 
-def _parse_date(raw: Any) -> Optional[datetime]:
-    """Nhận 'YYYY-MM-DD', ISO datetime hoặc 'DD/MM/YYYY'. Sai định dạng → None (dùng hôm nay)."""
-    if not raw:
-        return None
-    if isinstance(raw, datetime):
-        return raw
-    s = str(raw).strip()
-    for fmt in ("%d/%m/%Y", "%d-%m-%Y"):
-        try:
-            return datetime.strptime(s, fmt)
-        except ValueError:
-            pass
-    try:
-        return datetime.fromisoformat(s.replace("Z", "+00:00")).replace(tzinfo=None)
-    except ValueError:
-        return None
 server = mcp  # alias for client.py MCP_SERVERS consistency
 
 
@@ -85,7 +70,7 @@ def create_expense(
     in_text = p_data.get("input_text") or input_text
     raw_date = p_data.get("date") or date
 
-    tx_date = _parse_date(raw_date)
+    tx_date = parse_spoken_date(raw_date)
 
     raw_method = p_data.get("input_method") or "MANUAL"
     input_method = "VOICE" if str(raw_method).upper() == "VOICE" else "MANUAL"

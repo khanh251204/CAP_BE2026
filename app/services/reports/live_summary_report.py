@@ -5,6 +5,7 @@ from sqlalchemy import func, case, and_, or_
 
 from app.models.transaction_model import Transaction
 from app.models.debt_model import Debt
+from app.models.debt_payment_model import DebtPayment
 from app.models.category_model import Category
 from app.models.intent_model import Intent
 from app.models.inventory_model import InventoryTransaction
@@ -29,17 +30,47 @@ class LiveSummaryReportMixin(ReportBase):
         end_dt = period["end_datetime"]
         business_type = cls._get_user_business_type(db, user_id)
 
+        # Số tiền ghi nợ lúc phát sinh của từng giao dịch. Tính cả khoản đã gỡ khỏi Sổ nợ (đã có
+        # phiếu thu / trả vẫn là tiền của kỳ trả), trừ khoản đã gỡ mà đơn được sửa thành đã trả.
+        debt_by_tx = db.query(
+            Debt.transaction_id.label("transaction_id"),
+            func.sum(Debt.original_amount).label("owed")
+        ).join(Transaction, Transaction.transaction_id == Debt.transaction_id)\
+         .filter(
+             Debt.user_id == user_id,
+             or_(Debt.is_active.is_(True), Transaction.payment_status != "PAID", Debt.payments.any())
+         ).group_by(Debt.transaction_id).subquery()
+
+        # Tiền thực thu / chi ngay trong giao dịch gốc: có ghi nợ thì chỉ phần trả ngay (phần nợ
+        # tính ở kỳ thu / trả nợ, tránh cộng hai lần); chưa trả mà không có khoản nợ thì 0.
         actual_paid = case(
-            (Transaction.payment_status == "PENDING", 0),
             (
-                Transaction.payment_status == "PARTIAL",
+                debt_by_tx.c.owed.isnot(None),
                 case(
-                    (Transaction.total_amount > func.coalesce(Debt.remaining_debt, 0),
-                     Transaction.total_amount - func.coalesce(Debt.remaining_debt, 0)),
+                    (Transaction.total_amount > debt_by_tx.c.owed, Transaction.total_amount - debt_by_tx.c.owed),
                     else_=0
                 )
             ),
+            (Transaction.payment_status == "PENDING", 0),
             else_=Transaction.total_amount
+        )
+
+        is_operating_expense = and_(
+            or_(
+                Intent.intent_name == "chi_tien",
+                and_(
+                    Category.category_type == "EXPENSE",
+                    Intent.intent_name.notin_([
+                        "mua_hang", "nhap_hang",
+                        "tra_no_cung_cap", "tra_no_nha_cung_cap"
+                    ])
+                )
+            ),
+            Intent.intent_name.notin_([
+                "mua_hang", "nhap_hang",
+                "tra_no_cung_cap", "tra_no_nha_cung_cap",
+                "thu_no_nha_cung_cap"
+            ])
         )
 
         tx_query = db.query(
@@ -74,32 +105,11 @@ class LiveSummaryReportMixin(ReportBase):
                 ), 0
             ).label("total_income"),
             func.coalesce(
-                func.sum(
-                    case(
-                        (
-                            and_(
-                                or_(
-                                    Intent.intent_name == "chi_tien",
-                                    and_(
-                                        Category.category_type == "EXPENSE",
-                                        Intent.intent_name.notin_([
-                                            "mua_hang", "nhap_hang",
-                                            "tra_no_cung_cap", "tra_no_nha_cung_cap"
-                                        ])
-                                    )
-                                ),
-                                Intent.intent_name.notin_([
-                                    "mua_hang", "nhap_hang",
-                                    "tra_no_cung_cap", "tra_no_nha_cung_cap",
-                                    "thu_no_nha_cung_cap"
-                                ])
-                            ),
-                            Transaction.total_amount
-                        ),
-                        else_=0
-                    )
-                ), 0
+                func.sum(case((is_operating_expense, Transaction.total_amount), else_=0)), 0
             ).label("operating_expense_raw"),
+            func.coalesce(
+                func.sum(case((is_operating_expense, actual_paid), else_=0)), 0
+            ).label("operating_cash_paid"),
             func.coalesce(
                 func.sum(
                     case(
@@ -118,12 +128,12 @@ class LiveSummaryReportMixin(ReportBase):
             ).label("supplier_debt_paid")
         ).outerjoin(Intent, Transaction.intent_id == Intent.intent_id)\
          .outerjoin(Category, Transaction.category_id == Category.category_id)\
-         .outerjoin(Debt, Transaction.transaction_id == Debt.transaction_id)\
+         .outerjoin(debt_by_tx, Transaction.transaction_id == debt_by_tx.c.transaction_id)\
          .filter(
              Transaction.user_id == user_id,
              Transaction.transaction_date >= start_dt,
              Transaction.transaction_date <= end_dt
-         ).first()
+         ).execution_options(include_deleted=True).first()
 
         tx_count = tx_query.tx_count if tx_query else 0
         total_sales = Decimal(str(tx_query.total_sales or 0))
@@ -132,29 +142,42 @@ class LiveSummaryReportMixin(ReportBase):
         operating_expense_raw = Decimal(str(tx_query.operating_expense_raw or 0))
         purchase_cash_paid = Decimal(str(tx_query.purchase_cash_paid or 0))
         supplier_debt_paid = Decimal(str(tx_query.supplier_debt_paid or 0))
+        operating_cash_paid = Decimal(str(tx_query.operating_cash_paid or 0))
 
         operating_expense = operating_expense_raw
         total_expense = operating_expense
-        total_cash_outflow = operating_expense_raw + purchase_cash_paid + supplier_debt_paid
+        total_cash_outflow = operating_cash_paid + purchase_cash_paid + supplier_debt_paid
 
+        # Công nợ TẠI NGÀY CUỐI KỲ (chốt sổ muộn vẫn ra đúng): số còn lại hiện nay cộng lại các
+        # phiếu thu / trả phát sinh sau kỳ, chỉ tính khoản nợ đã phát sinh tính đến cuối kỳ.
+        paid_later = db.query(
+            DebtPayment.debt_id.label("debt_id"),
+            func.sum(DebtPayment.amount).label("amount")
+        ).join(Debt, Debt.debt_id == DebtPayment.debt_id)\
+         .filter(Debt.user_id == user_id, DebtPayment.payment_date > end_dt)\
+         .group_by(DebtPayment.debt_id).subquery()
+
+        balance_at_end = (
+            case((Debt.status != "PAID", Debt.remaining_debt), else_=0)
+            + func.coalesce(paid_later.c.amount, 0)
+        )
         debt_query = db.query(
             func.coalesce(
-                func.sum(
-                    case(
-                        (and_(Debt.direction == "RECEIVABLE", Debt.status != "PAID"), Debt.remaining_debt),
-                        else_=0
-                    )
-                ), 0
+                func.sum(case((Debt.direction == "RECEIVABLE", balance_at_end), else_=0)), 0
             ).label("total_receivable"),
             func.coalesce(
-                func.sum(
-                    case(
-                        (and_(Debt.direction == "PAYABLE", Debt.status != "PAID"), Debt.remaining_debt),
-                        else_=0
-                    )
-                ), 0
+                func.sum(case((Debt.direction == "PAYABLE", balance_at_end), else_=0)), 0
             ).label("total_payable")
-        ).filter(Debt.user_id == user_id).first()
+        ).outerjoin(Transaction, Transaction.transaction_id == Debt.transaction_id)\
+         .outerjoin(paid_later, paid_later.c.debt_id == Debt.debt_id)\
+         .filter(
+             Debt.user_id == user_id,
+             # Ngày phát sinh = ngày giao dịch gốc; khoản nợ không có giao dịch thì lấy ngày tạo
+             or_(
+                 func.coalesce(Transaction.transaction_date, Debt.created_at) <= end_dt,
+                 and_(Transaction.transaction_date.is_(None), Debt.created_at.is_(None))
+             )
+         ).first()
 
         total_receivable = Decimal(str(debt_query.total_receivable or 0))
         total_payable = Decimal(str(debt_query.total_payable or 0))

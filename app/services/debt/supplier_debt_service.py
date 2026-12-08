@@ -9,6 +9,8 @@ from app.models.debt_model import Debt
 from app.models.debt_payment_model import DebtPayment
 from app.repositories.debt_repository import DebtRepository
 from app.services.debt.debt_helper import _get_intent_id, DebtHelperMixin
+from app.services.closing.closing_guard import assert_date_open
+from app.services.expense_service import ExpenseService
 
 
 class SupplierDebtMixin:
@@ -23,6 +25,7 @@ class SupplierDebtMixin:
         transaction_id: Optional[int] = None,
         note: Optional[str] = None,
         input_method: Optional[str] = "MANUAL",
+        transaction_date: Optional[datetime] = None,
     ) -> Dict[str, Any]:
         supplier = DebtRepository.get_supplier_by_id_and_user(supplier_id=supplier_id, user_id=user_id, db=db)
         if not supplier:
@@ -40,9 +43,15 @@ class SupplierDebtMixin:
         try:
             if transaction_id is None:
                 intent_id = _get_intent_id(db, "ghi_no_nha_cung_cap")
+                tx_date = transaction_date or datetime.now()
+                # Kiểm tra trước khi tạo danh mục mới, tránh dữ liệu mồ côi khi kỳ đã chốt
+                assert_date_open(db, user_id, tx_date)
+                # Hoá đơn điện / nước / mặt bằng... ghi nợ vẫn là chi phí của kỳ phát sinh
+                category = ExpenseService.match_operating_bill(db, user_id, note, supplier.supplier_name)
                 new_tx = Transaction(
                     user_id=user_id,
                     intent_id=intent_id,
+                    category_id=category.category_id if category else None,
                     account_id=None,
                     customer_id=None,
                     supplier_id=supplier_id,
@@ -50,7 +59,7 @@ class SupplierDebtMixin:
                     payment_status="PENDING",
                     input_method=clean_method,
                     input_text=note or "Ghi nợ nhà cung cấp",
-                    transaction_date=datetime.now(),
+                    transaction_date=tx_date,
                     created_at=datetime.now(),
                     updated_at=datetime.now(),
                 )
@@ -167,12 +176,8 @@ class SupplierDebtMixin:
             if not account or not account.is_active:
                 raise HTTPException(status_code=404, detail=f"Tài khoản {account_id} không tồn tại hoặc đã bị vô hiệu hóa")
 
-            current_balance = Decimal(str(account.balance)) if account.balance is not None else Decimal("0")
-            if current_balance < amount_dec:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Số dư tài khoản ({current_balance}) không đủ để thanh toán ({amount_dec})"
-                )
+            # Không chặn theo số dư (giống màn Sổ nợ): số dư app theo dõi có thể chưa đủ tiền thật
+            current_balance = Decimal(str(account.balance or 0))
 
             intent_id = _get_intent_id(db, "tra_no_nha_cung_cap")
 
