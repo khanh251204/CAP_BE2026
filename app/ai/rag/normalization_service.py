@@ -217,6 +217,39 @@ class NormalizationService:
             changes[orig] = res
             return res
 
+        # 0a. Số tiền VND có dấu chấm phân cách hàng nghìn kèm đ/đồng/vnđ/vnd (vd: 3.341.500đ, 82.500đ, 190.000đ/kg)
+        normalized_text = re.sub(
+            r"(?<![\wÀ-ỹ.,])(\d{1,3}(?:\.\d{3})+)\s*(?:đồng|vnđ|vnd|đ)(?![\wÀ-ỹ])",
+            lambda m: _rec(m.group(0), int(m.group(1).replace(".", ""))),
+            normalized_text,
+            flags=re.IGNORECASE,
+        )
+        normalized_text = re.sub(
+            r"(?<![\wÀ-ỹ.,])(\d{4,})\s*(?:vnđ|vnd|đ)(?![\wÀ-ỹ])",
+            lambda m: _rec(m.group(0), int(m.group(1))),
+            normalized_text,
+            flags=re.IGNORECASE,
+        )
+        # 0b. Số lượng hàng nghìn có dấu chấm đứng ngay trước đơn vị hàng (vd: "20.000 lốc" -> "20000 lốc")
+        normalized_text = re.sub(
+            rf"(?<![\wÀ-ỹ.,])(\d{{1,3}}(?:\.\d{{3}})+)(?=\s+{self._QTY_UNITS}\b)",
+            lambda m: m.group(1).replace(".", ""),
+            normalized_text,
+            flags=re.IGNORECASE,
+        )
+        # 0c. Số tiền hàng nghìn có dấu chấm đứng trơ trọi trong ngữ cảnh giao dịch (vd: "25.000" -> "25000 đồng")
+        if re.search(
+            r"(?<![\wÀ-ỹ])(?:bán|mua|nhập|chi|trả|thu|nợ|giá|hết|tổng|chuyển khoản|tiền)(?![\wÀ-ỹ])",
+            normalized_text,
+            flags=re.IGNORECASE,
+        ):
+            normalized_text = re.sub(
+                rf"(?<![\wÀ-ỹ.,])(\d{{1,3}}(?:\.\d{{3}})+)(?!\s*(?:{self._QTY_UNITS}\b|đồng|vnđ|vnd|đ|k\b|nghìn|ngàn|triệu|tr\b))(?![\wÀ-ỹ.,])",
+                lambda m: _rec(m.group(0), int(m.group(1).replace(".", ""))),
+                normalized_text,
+                flags=re.IGNORECASE,
+            )
+
         # 0. Các mẫu tiền đời thường từ BE-v2 (lít + tiền, trăm + số/rưỡi, trăm cuối câu)
         normalized_text = re.sub(
             r"(?<![\wÀ-ỹ])(\d+)\s*lít(?=\s+tiền\b)",
@@ -269,24 +302,32 @@ class NormalizationService:
             repl_tr_ruoi, normalized_text, flags=re.IGNORECASE
         )
 
-        # 2. X triệu/tr/củ Y (vd: "1 củ 2" -> 1200000, "2tr5" -> 2500000)
+        # 2. X triệu/tr/củ Y (vd: "1 củ 2" -> 1200000, "2tr5" -> 2500000, "một triệu hai" -> 1200000)
         def repl_x_tr_y(m):
             x = self._parse_leading_int(m.group(1))
             if x is None:
                 return m.group(0)
-            y_str = m.group(2)
-            if len(y_str) == 1:
-                y = int(y_str) * 100_000
-            elif len(y_str) == 2:
-                y = int(y_str) * 10_000
-            elif len(y_str) == 3:
-                y = int(y_str) * 1_000
+            y_str = m.group(2).strip().lower()
+            if y_str.isdigit():
+                if len(y_str) == 1:
+                    y = int(y_str) * 100_000
+                elif len(y_str) == 2:
+                    y = int(y_str) * 10_000
+                elif len(y_str) == 3:
+                    y = int(y_str) * 1_000
+                else:
+                    y = int(y_str)
             else:
-                y = int(y_str)
+                w_map = {"một": 1, "mốt": 1, "hai": 2, "ba": 3, "bốn": 4, "tư": 4, "năm": 5, "lăm": 5, "sáu": 6, "bảy": 7, "bẩy": 7, "tám": 8, "chín": 9}
+                wy = w_map.get(y_str)
+                if wy is None:
+                    return m.group(0)
+                y = wy * 100_000
             return _rec(m.group(0), x * 1_000_000 + y)
 
         normalized_text = re.sub(
-            rf"(?<![\wÀ-ỹ]){num_tok}\s*(?:triệu|tr|củ)\s*(\d{{1,3}})(?![\wÀ-ỹ])(?!\s*(?:kg|ký|kí|con|cái|bao|thùng|gói|lạng|cải))",
+            rf"(?<![\wÀ-ỹ]){num_tok}\s*(?:triệu|tr|củ)\s*(\d{{1,3}}|một|mốt|hai|ba|bốn|tư|năm|lăm|sáu|bảy|bẩy|tám|chín)(?![\wÀ-ỹ])"
+            r"(?!\s*(?:trăm|mươi|muoi|nghìn|ngàn|k\b|kg|ký|kí|con|cái|bao|thùng|gói|lạng|hộp|chai|lon|bó|tô|ly|cải))",
             repl_x_tr_y, normalized_text, flags=re.IGNORECASE
         )
 
@@ -466,7 +507,22 @@ class NormalizationService:
             normalized_text, flags=re.IGNORECASE
         )
 
-        normalized_text = re.sub(r"đồng\s+đồng", "đồng", normalized_text)
+        normalized_text = re.sub(r"đồng\s+(?:đồng|nghìn|ngàn)\b", "đồng", normalized_text, flags=re.IGNORECASE)
+
+        # 12. Gộp cụm tiền ghép "X triệu Y nghìn/trăm" đã chuẩn hóa liền kề (vd: "2000000 đồng 500000 đồng" -> "2500000 đồng")
+        def _merge_compound_vnd(m):
+            hi = int(m.group(1))
+            lo = int(m.group(2))
+            if hi >= 1_000_000 and hi % 1_000_000 == 0 and 0 < lo < 1_000_000:
+                return _rec(m.group(0), hi + lo)
+            return m.group(0)
+
+        normalized_text = re.sub(
+            r"\b(\d+)\s+đồng\s+(\d+)\s+đồng\b",
+            _merge_compound_vnd,
+            normalized_text,
+            flags=re.IGNORECASE,
+        )
         return normalized_text, changes
 
     _QTY_UNITS = (
@@ -675,6 +731,11 @@ class NormalizationService:
         (re.compile(r"(?<![\wÀ-ỹ])chu[ộo]t\s*s[ổo](?![\wÀ-ỹ])", re.IGNORECASE), "chốt sổ"),
         (re.compile(r"(?<![\wÀ-ỹ])37\s*h[àa]ng\s*x[óo]m(?![\wÀ-ỹ])", re.IGNORECASE), "bà Bảy hàng xóm"),
         (re.compile(r"(?<![\wÀ-ỹ])s[ưở][ởo]ng\s*may(?![\wÀ-ỹ])", re.IGNORECASE), "xưởng may"),
+        (re.compile(r"(?<![\wÀ-ỹ])(\d+)\s+gọi(?![\wÀ-ỹ])", re.IGNORECASE), r"\1 gói"),
+        (re.compile(r"(?<![\wÀ-ỹ])(mỗi|từng)\s+gọi(?![\wÀ-ỹ])", re.IGNORECASE), r"\1 gói"),
+        (re.compile(r"(?<![\wÀ-ỹ])thu\s+l[ợo](?![\wÀ-ỹ])", re.IGNORECASE), "thu nợ"),
+        (re.compile(r"(?<![\wÀ-ỹ])(\d+)\s+l[óo]c(?![\wÀ-ỹ])", re.IGNORECASE), r"\1 lốc"),
+        (re.compile(r"(?<![\wÀ-ỹ])(\d+)\s+l[ớo]p\s+s[ữũ]a(?![\wÀ-ỹ])", re.IGNORECASE), r"\1 lốc sữa"),
     ]
 
     def _normalize_stt_typos(self, text: str) -> Tuple[str, Dict[str, str]]:

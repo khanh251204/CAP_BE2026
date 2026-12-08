@@ -311,6 +311,31 @@ def resolve_credit_sale_intent(intent: Optional[str], entities: dict, text: Opti
     """
     raw_t = (text or "").strip()
     if raw_t:
+        if intent in ("ban_hang", "chi_phi", "chi_tien") and re.search(
+            r"(?:^\s*(?:nhập\s+kho|nhập|mua\s+hàng|mua\s+thêm)|,\s*nhập)\s+(?!nợ\b)",
+            raw_t,
+            re.IGNORECASE,
+        ) and not re.match(r"^\s*bán\b", raw_t, re.IGNORECASE):
+            if entities.get("customer") and not entities.get("supplier"):
+                entities = {**entities, "supplier": entities.get("customer"), "customer": None}
+            intent = "mua_hang"
+        elif intent in ("chi_phi", "chi_tien") and re.match(
+            r"^\s*khách\s+(?:chuyển\s+khoản|quét\s+mã|trả\s+tiền|thanh\s+toán|mua)\b",
+            raw_t,
+            re.IGNORECASE,
+        ):
+            intent = "ban_hang"
+        elif intent in ("thu_no_khach", "thu_no_khach_hang") and re.search(
+            r"(?<![\wÀ-ỹ])(?:còn\s+nợ|ghi\s+nợ|ghi\s+sổ|thiếu\s+lại)(?![\wÀ-ỹ])",
+            raw_t,
+            re.IGNORECASE,
+        ) and not re.search(
+            r"(?<![\wÀ-ỹ])(?:trả\s+nợ|thu\s+nợ|thanh\s+toán\s+nợ|gửi\s+lại)(?![\wÀ-ỹ])",
+            raw_t,
+            re.IGNORECASE,
+        ):
+            intent = "khach_ghi_no"
+
         if intent in ("ghi_no_nha_cung_cap", "ghi_no_ncc", "ncc_ghi_no"):
             if (
                 _SUPPLIER_REPAY_CUE_RE.search(raw_t)
@@ -414,7 +439,20 @@ def resolve_total_price(intent: Optional[str], entities: dict, text: Optional[st
                     qty_chk = Decimal(str(entities.get("quantity")))
                     price_chk = Decimal(str(entities.get("price")))
                     if qty_chk > 0 and qty_chk != Decimal("1") and price_chk > 0:
-                        entities = {**entities, "total_price": entities.get("price"), "price": None}
+                        spoken_nums: list[Decimal] = []
+                        for m_grp in re.finditer(r"(?<![\d.,])\d{1,3}(?:[.,]\d{3})+(?![\d.,])", text):
+                            spoken_nums.append(Decimal(re.sub(r"[.,]", "", m_grp.group(0))))
+                        for m_num in re.finditer(r"(?<![\d])(\d+(?:\.\d+)?)(?![\d])", text):
+                            spoken_nums.append(Decimal(m_num.group(1)))
+                        expected_total = price_chk * qty_chk
+                        price_spoken = any(abs(n - price_chk) < Decimal("1") for n in spoken_nums)
+                        total_already_spoken = any(abs(n - expected_total) < Decimal("1") for n in spoken_nums)
+                        unit_cand = price_chk / qty_chk
+                        clean_unit = unit_cand >= Decimal("500") and (
+                            price_chk % qty_chk == 0 or (price_chk * 2) % qty_chk == 0
+                        )
+                        if price_spoken and not total_already_spoken and clean_unit:
+                            entities = {**entities, "total_price": entities.get("price"), "price": None}
                 except (InvalidOperation, ValueError, TypeError):
                     pass
 
