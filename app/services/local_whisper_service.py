@@ -39,6 +39,37 @@ _UNIT_HINTS = {
 }
 
 
+def _is_digit_word(tok: str) -> bool:
+    return tok in _ONES or (tok.isdigit() and len(tok) == 1)
+
+
+def _merge_spoken_decimals(out: List[str]) -> List[str]:
+    """
+    Gộp số thập phân nói: "<số> chấm/phẩy <các chữ số> <đơn vị>" -> "<số>.<chữ số> <đơn vị>".
+    Vd: "hai phẩy 2 triệu" -> "2.2 triệu", "3 chấm hai 5 kg" -> "3.25 kg", "hai chấm 5 ký" -> "2.5 ký".
+    Chỉ gộp khi ngay sau là đơn vị / nghìn / triệu, để không đụng "bàn hai chấm điểm".
+    """
+    res: List[str] = []
+    k, n = 0, len(out)
+    while k < n:
+        tok = out[k]
+        if tok in ("chấm", "phẩy") and res and (res[-1].isdigit() or res[-1] in _ONES):
+            m = k + 1
+            digits = []
+            while m < n and len(digits) < 3 and _is_digit_word(out[m]):
+                digits.append(str(_ONES[out[m]]) if out[m] in _ONES else out[m])
+                m += 1
+            if digits and m < n and out[m] in _UNIT_HINTS:
+                left = res.pop()
+                left = left if left.isdigit() else str(_ONES[left])
+                res.append(f"{left}.{''.join(digits)}")
+                k = m
+                continue
+        res.append(tok)
+        k += 1
+    return res
+
+
 def _format_zipformer_output(raw_upper: str) -> str:
     """Chuyển đầu ra IN HOA viết chữ của Zipformer sang câu chuẩn có chữ số cho LLM & UI."""
     tokens = raw_upper.strip().lower().split()
@@ -50,6 +81,11 @@ def _format_zipformer_output(raw_upper: str) -> str:
         if tokens[i] in _ONES or tokens[i] == "mười":
             j, val, consumed = i, 0, False
             if j + 1 < n and tokens[j] in _ONES and tokens[j + 1] == "trăm":
+                if j + 2 < n and tokens[j + 2] == "rưỡi":
+                    # "hai trăm rưỡi": để nguyên chữ cho bộ chuẩn hoá đọc thành 250.000 (tránh "200 rưỡi")
+                    out += tokens[j:j + 3]
+                    i = j + 3
+                    continue
                 val += _ONES[tokens[j]] * 100
                 j += 2
                 consumed = True
@@ -73,6 +109,8 @@ def _format_zipformer_output(raw_upper: str) -> str:
             elif consumed and j < n and tokens[j] in _ONES and val % 100 == 0:
                 val += _ONES[tokens[j]] * 10
                 j += 1
+                if j < n and tokens[j] == "chục":  # "một trăm hai chục nghìn" = 120 nghìn, không phải 120 chục
+                    j += 1
             elif not consumed and tokens[j] in _ONES:
                 prev_tok = tokens[i - 1] if i > 0 else ""
                 next_tok = tokens[i + 1] if i + 1 < n else ""
@@ -86,6 +124,7 @@ def _format_zipformer_output(raw_upper: str) -> str:
                 continue
         out.append(tokens[i])
         i += 1
+    out = _merge_spoken_decimals(out)
     sentence = " ".join(out)
     return sentence[0].upper() + sentence[1:] if sentence else ""
 

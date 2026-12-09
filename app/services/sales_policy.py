@@ -275,7 +275,9 @@ def resolve_payment(payment: Optional[str], text: Optional[str]) -> Optional[str
 _SUPPLIER_ORG_CUE_RE = re.compile(
     r"(?<![\wÀ-ỹ])(?:nhà\s+cung\s+cấp|nhà\s+cung\s+cốc|ncc|đại\s+lý|lò\s+mổ|lò\s+thịt|lò\s+bánh|lò\s+bún|lò\s+chả|lò|"
     r"vựa|trại|mối\s+sỉ|mối|kho\s+sỉ|kho\s+hàng|nhà\s+vườn|xưởng\s+bao\s+bì|cửa\s+hàng\s+phụ\s+tùng|"
-    r"điện\s+lực|cấp\s+nước|cho\s+nợ|nhập\s+nợ|mua\s+nợ|lấy\s+nợ|tiền\s+cọc)(?![\wÀ-ỹ])",
+    r"điện\s+lực|cấp\s+nước|cho\s+nợ|nhập\s+nợ|mua\s+nợ|lấy\s+nợ|tiền\s+cọc|"
+    r"công\s+ty|cơ\s+sở|xưởng|hãng|tổng\s+kho|kho\s+(?:gạo|bia|nước|vải|thuốc|lạnh)|"
+    r"nhà\s+phân\s+phối|nhà\s+máy|hợp\s+tác\s+xã|chành)(?![\wÀ-ỹ])",
     re.IGNORECASE,
 )
 
@@ -287,6 +289,13 @@ _SUPPLIER_REPAY_CUE_RE = re.compile(
 
 _UNPAID_DEFER_CUE_RE = re.compile(
     r"(?<![\wÀ-ỹ])(?:chưa\s+trả|trả\s+sau|trả\s+trước|đưa\s+trước|còn\s+lại|tuần\s+sau\s+trả|mai\s+trả)(?![\wÀ-ỹ])",
+    re.IGNORECASE,
+)
+
+# Chủ quán là người trả: "gửi / chuyển cho <NCC> ... trả nợ" (không phải khách trả nợ)
+_OWNER_PAYS_RE = re.compile(
+    r"^\s*(?:(?:hôm\s+nay|hồi\s+sáng|sáng\s+nay|chiều\s+nay|tối\s+nay|ờ|à|thì|vừa|mới)\s+)*(?:gửi|chuyển|đưa)(?![\wÀ-ỹ])"
+    r"|(?<![\wÀ-ỹ])(?:gửi|chuyển(?:\s+(?:khoản|bỏ|khoảng))?|đưa)\s+cho(?![\wÀ-ỹ])",
     re.IGNORECASE,
 )
 
@@ -355,7 +364,8 @@ def resolve_credit_sale_intent(intent: Optional[str], entities: dict, text: Opti
                 intent = "khach_ghi_no"
         elif intent in ("tra_no_nha_cung_cap", "tra_no_ncc"):
             if not _SUPPLIER_ORG_CUE_RE.search(raw_t) and (
-                _CUSTOMER_REPAY_START_RE.search(raw_t) or _SUBJECT_REPAY_RE.search(raw_t)
+                _CUSTOMER_REPAY_START_RE.search(raw_t)
+                or (_SUBJECT_REPAY_RE.search(raw_t) and not _OWNER_PAYS_RE.search(raw_t))
             ):
                 if entities.get("supplier") and not entities.get("customer"):
                     entities = {**entities, "customer": entities.get("supplier"), "supplier": None}
@@ -401,11 +411,11 @@ _PER_UNIT_PRICE_RE = re.compile(
     r"(?:mỗi|từng|1|một|/|trên)\s*"
     r"(?:kg|ký|kí|cân|lạng|g|gam|gram|lít|lit|l|ml|tạ|tấn|"
     r"bao|thùng|hộp|gói|chai|lon|ly|cốc|chén|ổ|bó|quả|trái|củ|con|cái|"
-    r"tô|bát|dĩa|đĩa|phần|suất|túi|bịch|vỉ|lốc|hũ|viên|cuốn|cặp|đôi|bộ|mét|m|khay|két|giỏ|chục|đơn\s*vị)\b"
+    r"tô|bát|dĩa|đĩa|phần|suất|túi|bịch|vỉ|lốc|hũ|viên|cuốn|cặp|đôi|bộ|mét|m|khay|két|giỏ|đọi|hột|xâu|bọc|can|xấp|cây|chục|đơn\s*vị)\b"
     r"|/\s*(?:kg|ký|kí|cân|lạng|g|gam|gram|lít|lit|l|ml|tạ|tấn|"
     r"bao|thùng|hộp|gói|chai|lon|ly|cốc|chén|ổ|bó|quả|trái|củ|con|cái|"
-    r"tô|bát|dĩa|đĩa|phần|suất|túi|bịch|vỉ|lốc|hũ|viên|cuốn|cặp|đôi|bộ|mét|m|khay|két|giỏ)\b"
-    r"|\b(?:mỗi|từng)\s+(?:kg|ký|kí|cân|lạng|bao|thùng|hộp|gói|chai|lon|ly|cốc|ổ|bó|quả|trái|con|cái|tô|bát|dĩa|đĩa|phần|suất|vỉ|lốc|khay|két|giỏ)\b"
+    r"tô|bát|dĩa|đĩa|phần|suất|túi|bịch|vỉ|lốc|hũ|viên|cuốn|cặp|đôi|bộ|mét|m|khay|két|giỏ|đọi|hột|xâu|bọc|can|xấp|cây)\b"
+    r"|\b(?:mỗi|từng)\s+(?:kg|ký|kí|cân|lạng|bao|thùng|hộp|gói|chai|lon|ly|cốc|ổ|bó|quả|trái|con|cái|tô|bát|dĩa|đĩa|phần|suất|vỉ|lốc|khay|két|giỏ|đọi|hột|xâu|bọc|can|xấp|cây)\b"
     r"|\b(?:đơn\s+giá|giá\s+lẻ)\b"
     r")",
     re.IGNORECASE,

@@ -250,6 +250,52 @@ class NormalizationService:
                 flags=re.IGNORECASE,
             )
 
+        # 0d. "X nghìn Y trăm" / "X nghìn 800" -> X*1000 + Y*100 ("1 nghìn 8 trăm", "1 nghìn 800" -> 1800 đồng)
+        #     Chạy trước các luật "trăm" bên dưới để "8 trăm" không bị đọc thành 800.000.
+        not_goods = rf"(?!\s*(?:{self._QTY_UNITS}\b|nghìn|ngàn|k\b|triệu|tr\b|củ|xị|chục))"
+        normalized_text = re.sub(
+            rf"(?<![\wÀ-ỹ.,]){num_tok}\s*(?:nghìn|ngàn)\s+{num_tok}\s*trăm(?:\s*đồng)?(?![\wÀ-ỹ]){not_goods}",
+            lambda m: (
+                _rec(m.group(0), self._parse_leading_int(m.group(1)) * 1000 + self._parse_leading_int(m.group(2)) * 100)
+                if self._parse_leading_int(m.group(1)) is not None and (self._parse_leading_int(m.group(2)) or 0) in range(1, 10)
+                else m.group(0)
+            ),
+            normalized_text,
+            flags=re.IGNORECASE,
+        )
+        normalized_text = re.sub(
+            rf"(?<![\wÀ-ỹ.,]){num_tok}\s*(?:nghìn|ngàn)\s+([1-9]\d\d)(?:\s*đồng)?(?![\wÀ-ỹ\d.,]){not_goods}",
+            lambda m: (
+                _rec(m.group(0), self._parse_leading_int(m.group(1)) * 1000 + int(m.group(2)))
+                if self._parse_leading_int(m.group(1)) is not None
+                else m.group(0)
+            ),
+            normalized_text,
+            flags=re.IGNORECASE,
+        )
+        # Cùng dạng nhưng theo sau là đơn vị hàng -> số lượng ("nhập 1 nghìn 200 cái ly" -> "nhập 1200 cái ly")
+        normalized_text = re.sub(
+            rf"(?<![\wÀ-ỹ.,]){num_tok}\s*(?:nghìn|ngàn)\s+([1-9]\d\d)(?=\s+{self._QTY_UNITS}\b)",
+            lambda m: (
+                str(self._parse_leading_int(m.group(1)) * 1000 + int(m.group(2)))
+                if self._parse_leading_int(m.group(1)) is not None
+                else m.group(0)
+            ),
+            normalized_text,
+            flags=re.IGNORECASE,
+        )
+        # 0e. "X trăm Y chục nghìn" -> (X*100 + Y*10) nghìn ("1 trăm 2 chục nghìn" -> 120000, không phải 1.200.000)
+        normalized_text = re.sub(
+            rf"(?<![\wÀ-ỹ.,]){num_tok}\s*trăm\s+{num_tok}\s*chục\s*(?:nghìn|ngàn|k)(?:\s*đồng)?(?![\wÀ-ỹ])",
+            lambda m: (
+                _rec(m.group(0), (self._parse_leading_int(m.group(1)) * 100 + self._parse_leading_int(m.group(2)) * 10) * 1000)
+                if self._parse_leading_int(m.group(1)) is not None and (self._parse_leading_int(m.group(2)) or 0) in range(1, 10)
+                else m.group(0)
+            ),
+            normalized_text,
+            flags=re.IGNORECASE,
+        )
+
         # 0. Các mẫu tiền đời thường từ BE-v2 (lít + tiền, trăm + số/rưỡi, trăm cuối câu)
         normalized_text = re.sub(
             r"(?<![\wÀ-ỹ])(\d+)\s*lít(?=\s+tiền\b)",
