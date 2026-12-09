@@ -134,6 +134,8 @@ class AdminTransactionSummaryResponse(BaseModel):
     receivable_outstanding: float = Field(0, description="Nợ phải thu còn lại (số dư hiện tại, không theo kỳ)")
     payable_outstanding: float = Field(0, description="Nợ phải trả NCC còn lại (số dư hiện tại, không theo kỳ)")
     net: float = Field(0, description="Lãi tiền mặt = total_income - total_expense")
+    cogs: float = Field(0, description="Giá vốn FIFO của các giao dịch bán khớp bộ lọc")
+    profit: float = Field(0, description="Lợi nhuận = total_sales - cogs - operating_expense — khớp mobile")
 
 
 # ========================================

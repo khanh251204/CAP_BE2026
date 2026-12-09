@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from datetime import datetime, time, date
+from datetime import datetime, time, date, timedelta
 from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
@@ -13,6 +13,9 @@ from app.services.websocket_manager import ws_manager
 
 logger = logging.getLogger(__name__)
 
+# Trễ tối đa so với giờ đã đặt mà vẫn thực hiện (vòng lặp có thể nhảy qua đúng phút đó)
+DUE_WINDOW = timedelta(minutes=5)
+
 
 class ClosingScheduler:
     """
@@ -22,6 +25,15 @@ class ClosingScheduler:
 
     _is_running = False
     _task = None
+    _handled: set = set()  # (user_id, period_type, giờ hẹn) đã xử lý, tránh nhắc lặp trong DUE_WINDOW
+
+    @staticmethod
+    def due_time(closing_time: time, now: datetime):
+        """Giờ hẹn gần nhất vừa qua nếu còn trong DUE_WINDOW (kể cả vắt qua nửa đêm), ngược lại None."""
+        scheduled = datetime.combine(now.date(), closing_time, tzinfo=now.tzinfo)
+        if scheduled > now:
+            scheduled -= timedelta(days=1)
+        return scheduled if now - scheduled < DUE_WINDOW else None
 
     @classmethod
     def start(cls):
@@ -78,29 +90,32 @@ class ClosingScheduler:
         tz = PeriodService.get_tz(setting.timezone)
         now = datetime.now(tz)
 
-        # So sánh giờ và phút
-        if now.hour != setting.closing_time.hour or now.minute != setting.closing_time.minute:
+        due = cls.due_time(setting.closing_time, now)
+        if due is None:
+            return
+        handled_key = (setting.user_id, setting.period_type, due)
+        if handled_key in cls._handled:
             return
 
         p_type = setting.period_type
         period_params = {"period_type": p_type, "tz_str": setting.timezone}
 
         if p_type == "DAY":
-            period_params["date_val"] = now.date()
+            period_params["date_val"] = due.date()
         elif p_type == "MONTH":
-            period_params["year"] = now.year
-            period_params["month"] = now.month
+            period_params["year"] = due.year
+            period_params["month"] = due.month
         elif p_type == "QUARTER":
-            period_params["year"] = now.year
-            period_params["quarter"] = (now.month - 1) // 3 + 1
+            period_params["year"] = due.year
+            period_params["quarter"] = (due.month - 1) // 3 + 1
         elif p_type == "YEAR":
-            period_params["year"] = now.year
+            period_params["year"] = due.year
 
         period = PeriodService.resolve_period(**period_params)
 
         # Tháng / quý / năm: chỉ chốt vào NGÀY CUỐI KỲ (đúng giờ người dùng đặt).
         # Trước đây chạy mỗi ngày → ngày 1/10 đã chốt cả tháng 10 khi tháng chưa kết thúc.
-        if p_type != "DAY" and now.date() != period["period_end"]:
+        if p_type != "DAY" and due.date() != period["period_end"]:
             return
 
         # Kiểm tra xem kỳ này đã chốt chưa
@@ -114,6 +129,9 @@ class ClosingScheduler:
 
         if existing:
             return  # Đã chốt rồi, không làm lại
+
+        # Lỗi cũng chỉ thử 1 lần mỗi giờ hẹn (không lặp lại suốt cửa sổ trễ)
+        cls._mark_handled(handled_key)
 
         if setting.auto_close:
             logger.info(f"Auto-closing period {p_type} for user {setting.user_id}...")
@@ -164,3 +182,8 @@ class ClosingScheduler:
             except Exception as ne:
                 logger.warning(f"Could not create closing reminder notification: {ne}")
 
+    @classmethod
+    def _mark_handled(cls, key):
+        cutoff = key[2] - timedelta(days=2)
+        cls._handled = {k for k in cls._handled if k[2] > cutoff}
+        cls._handled.add(key)

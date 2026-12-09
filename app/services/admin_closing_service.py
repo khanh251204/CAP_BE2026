@@ -228,13 +228,16 @@ class AdminClosingService:
             ).scalar() or 0,
             "open_periods": by_status.get("OPEN", 0) + by_status.get("REOPENED", 0),
             "reports_by_status": reports,
-            "settings_total": db.query(func.count(ClosingSetting.setting_id)).scalar() or 0,
-            "auto_close_enabled": db.query(func.count(ClosingSetting.setting_id)).filter(
+            "settings_total": db.query(func.count(func.distinct(ClosingSetting.user_id))).scalar() or 0,
+            "auto_close_enabled": db.query(func.count(func.distinct(ClosingSetting.user_id))).filter(
                 ClosingSetting.auto_close == True,  # noqa: E712
                 ClosingSetting.is_active == True,  # noqa: E712
             ).scalar() or 0,
-            "settings_inactive": db.query(func.count(ClosingSetting.setting_id)).filter(
-                ClosingSetting.is_active == False  # noqa: E712
+            # Số user đã tắt hết lịch (chu kỳ không bật của user khác không tính)
+            "settings_inactive": db.query(func.count(func.distinct(ClosingSetting.user_id))).filter(
+                ~ClosingSetting.user_id.in_(
+                    db.query(ClosingSetting.user_id).filter(ClosingSetting.is_active == True)  # noqa: E712
+                )
             ).scalar() or 0,
         }
 
@@ -602,7 +605,17 @@ class AdminClosingService:
         if channel is not None:
             update_data["report_channel"] = _upper_choice(channel, ("EMAIL",), "report_channel")
 
-        before = db.query(ClosingSetting).filter(ClosingSetting.user_id == user_id).first()
+        # Dòng admin đang sửa: theo chu kỳ gửi lên, không có thì dòng đầu tiên
+        edited = update_data.get("period_type") or next(
+            (i.get("period_type") for i in update_data.get("schedules") or []), None
+        )
+        rows_query = db.query(ClosingSetting).filter(ClosingSetting.user_id == user_id)
+        if edited:
+            edited = str(edited).upper()
+        before = (
+            (rows_query.filter(ClosingSetting.period_type == edited).first() if edited else None)
+            or rows_query.order_by(ClosingSetting.setting_id).first()
+        )
         before_data = _serialize_setting(before) if before else None
 
         ClosingService.update_closing_settings(db=db, user_id=user_id, update_data=update_data)
@@ -613,10 +626,13 @@ class AdminClosingService:
             "before": {k: v for k, v in (before_data or {}).items() if k != "user"},
         })
 
-        setting = (
+        query = (
             db.query(ClosingSetting)
             .options(joinedload(ClosingSetting.user).joinedload(User.store_rel))
             .filter(ClosingSetting.user_id == user_id)
-            .first()
+        )
+        setting = (
+            (query.filter(ClosingSetting.period_type == edited).first() if edited else None)
+            or query.order_by(ClosingSetting.setting_id).first()
         )
         return _serialize_setting(setting)

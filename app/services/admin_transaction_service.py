@@ -5,6 +5,7 @@ Reuse TransactionRepository cho query cơ bản.
 Mở rộng: query cross-user (không filter user_id), search, filter nâng cao.
 Không tạo model/bảng mới. Chỉ đọc dữ liệu hiện tại.
 """
+from decimal import Decimal
 from math import ceil
 from typing import Optional, Dict, List
 
@@ -22,6 +23,7 @@ from app.models.category_model import Category
 from app.models.product_model import Product
 from app.models.customer_model import Customer
 from app.models.supplier_model import Supplier
+from app.services.report_service import ReportService
 from app.services.transaction_service import resolve_intent_type, INTENT_TYPE_MAPPING
 from app.utils.region_helper import build_region_sql_condition, resolve_region_group
 
@@ -159,6 +161,8 @@ class AdminTransactionService:
             ).filter(Debt.user_id.in_(user_ids))
         ).one()
 
+        cogs = _filtered_cogs(db, filters)
+
         return {
             "total_count": int(count),
             "total_income": income,
@@ -171,6 +175,9 @@ class AdminTransactionService:
             "payable_outstanding": float(debt_row[1] or 0),
             # Lãi tiền mặt = tiền thu vào - tiền chi ra (nhập hàng + chi phí)
             "net": income - expense_all,
+            "cogs": cogs,
+            # Lợi nhuận = doanh thu - giá vốn - chi phí vận hành (giống live_summary_report)
+            "profit": sales - cogs - operating,
         }
 
     # =============================================
@@ -337,6 +344,40 @@ def _apply_filters(
         stmt = stmt.filter(or_(*conditions))
 
     return stmt
+
+
+def _filtered_cogs(db: Session, filters: Dict) -> float:
+    """
+    Giá vốn FIFO của đúng các giao dịch bán khớp bộ lọc, tính riêng từng cửa hàng rồi cộng lại.
+    Nhà sản xuất chưa có giá vốn theo sản phẩm: lấy tiền nhập trong khoảng ngày lọc (giống báo cáo).
+    """
+    stmt = select(Transaction.user_id, Transaction.transaction_id, Transaction.transaction_date)
+    sales = db.execute(_apply_filters(stmt.select_from(Transaction), **filters, group="sales")).all()
+
+    by_user: Dict[int, List] = {}
+    for row in sales:
+        by_user.setdefault(row.user_id, []).append(row)
+
+    total = Decimal("0")
+    for user_id, rows in by_user.items():
+        ids = {r.transaction_id for r in rows}
+        dates = [r.transaction_date for r in rows]
+        business_type = ReportService._get_user_business_type(db, user_id).upper()
+        tx_cogs: Dict[int, Decimal] = {}
+        breakdown = ReportService.get_product_sales_breakdown(
+            db, user_id, min(dates), max(dates), business_type, tx_cogs_out=tx_cogs
+        )
+        cogs = sum((v for k, v in tx_cogs.items() if k in ids), Decimal("0"))
+        if cogs == 0 and breakdown and business_type == "PRODUCER":
+            purchase = select(func.coalesce(func.sum(Transaction.total_amount), 0)).select_from(Transaction)
+            purchase = _apply_filters(
+                purchase, user_id=user_id, group="purchase",
+                date_from=filters.get("date_from"), date_to=filters.get("date_to"),
+            )
+            cogs = Decimal(str(db.scalar(purchase) or 0))
+        total += cogs
+
+    return float(total.quantize(Decimal("0.01")))
 
 
 def _safe_dt(dt) -> Optional[str]:

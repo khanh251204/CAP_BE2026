@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.configs.database import get_db
 from app.configs.jwt import require_permission, require_admin_area
-from app.services.websocket_manager import ws_manager, authenticate_websocket
+from app.services.websocket_manager import ws_manager, authenticate_admin_websocket
 from app.schemas.admin_dashboard_schema import (
     AdminDashboardResponse,
     AdminActivityTrendItem,
@@ -120,20 +120,8 @@ async def admin_realtime_ws(
     access_token: Optional[str] = Query(None),
 ):
     """Kênh WebSocket realtime cho giao diện Admin (tự động đẩy sự kiện khi dữ liệu thay đổi)."""
-    auth_token = token or access_token
-    if not auth_token:
-        auth_header = websocket.headers.get("authorization")
-        if auth_header and auth_header.startswith("Bearer "):
-            auth_token = auth_header[7:]
-
-    if not auth_token:
-        await websocket.accept()
-        await websocket.send_text(json.dumps({"event": "ERROR", "message": "Thiếu token xác thực"}, ensure_ascii=False))
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-        return
-
     try:
-        user_id = authenticate_websocket(auth_token)
+        user_id = authenticate_admin_websocket(websocket, token=token or access_token)
     except Exception as exc:
         await websocket.accept()
         await websocket.send_text(json.dumps({"event": "ERROR", "message": f"Xác thực thất bại: {exc}"}, ensure_ascii=False))

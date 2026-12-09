@@ -8,7 +8,8 @@ from typing import Dict, Set, Any, Optional
 from fastapi import WebSocket
 # pyrefly: ignore [missing-import]
 from starlette.websockets import WebSocketState
-from app.configs.jwt import decode_access_token
+from app.configs.jwt import ADMIN_PERMISSION_PREFIXES, decode_access_token
+from app.configs.cookie import JWT_ACCESS_COOKIE_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -323,3 +324,25 @@ def authenticate_websocket(token: Optional[str]) -> int:
     if not user_id:
         raise ValueError("Token không chứa user id hợp lệ")
     return int(user_id)
+
+
+def authenticate_admin_websocket(websocket: WebSocket, token: Optional[str] = None) -> int:
+    """
+    Xác thực kết nối /ws/admin: cookie HttpOnly (web admin), query token hoặc Bearer header.
+    Chỉ ADMIN / vai trò có quyền quản trị và không bị khoá được vào. Trả về user_id.
+    """
+    auth_token = (
+        websocket.cookies.get(JWT_ACCESS_COOKIE_NAME)
+        or token
+        or websocket.headers.get("authorization")
+    )
+    user_id = authenticate_websocket(auth_token)
+
+    from app.services.permission_service import PermissionService
+
+    access = PermissionService.get_user_access(user_id)
+    if not access.exists or access.is_locked:
+        raise PermissionError("Tài khoản không tồn tại hoặc đang bị khóa")
+    if not (access.is_admin or any(p.startswith(ADMIN_PERMISSION_PREFIXES) for p in access.permissions)):
+        raise PermissionError("Bạn không có quyền truy cập kênh realtime quản trị")
+    return user_id
