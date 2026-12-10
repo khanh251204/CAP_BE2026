@@ -37,13 +37,31 @@ class GroqModel(ModelProvider):
         if knowledge and knowledge.strip():
             user_prompt += f"\n\nRELEVANT KNOWLEDGE:\n{knowledge.strip()}\n(Áp dụng kiến thức trên để chuẩn hóa từ lóng, phương ngữ hoặc quy cách đóng gói nếu có trong câu nói)."
 
-        active_system_prompt = system_prompt if system_prompt is not None else self.system_prompt
+        # Prompt rút gọn theo gói tính năng của tài khoản (do agent truyền vào) thì dùng nguyên văn;
+        # không có thì cắt tỉa prompt mặc định theo câu nói (bỏ khối công nợ / chi phí không liên quan).
+        active_system_prompt = system_prompt if system_prompt is not None else self.system_prompt_for(text)
 
         start_time = time.perf_counter()
         error_msg = None
         prediction = {"intent": "khac", "entities": {}}
         input_tokens = None
         output_tokens = None
+
+        # Tắt chế độ thinking của Qwen để giảm độ trễ (trích xuất JSON không cần suy luận dài).
+        # Đổi bằng GROQ_REASONING_EFFORT (vd "default" để bật lại); để trống = không gửi tham số.
+        extra = {}
+        # Giới hạn độ dài đầu ra: JSON intent/entity ngắn; chặn model nói dài làm chậm.
+        # GROQ_MAX_TOKENS=0 để bỏ giới hạn (đơn nhiều món có thể cần nhiều token hơn).
+        try:
+            max_tokens = int(os.getenv("GROQ_MAX_TOKENS", "1024"))
+        except ValueError:
+            max_tokens = 1024
+        if max_tokens > 0:
+            extra["max_tokens"] = max_tokens
+        if "qwen" in self.model_name.lower():
+            effort = os.getenv("GROQ_REASONING_EFFORT", "none").strip()
+            if effort:
+                extra["reasoning_effort"] = effort
 
         try:
             response = self.groq.call(
@@ -54,7 +72,8 @@ class GroqModel(ModelProvider):
                     messages=[
                         {"role": "system", "content": active_system_prompt},
                         {"role": "user", "content": user_prompt}
-                    ]
+                    ],
+                    **extra
                 )
             )
 

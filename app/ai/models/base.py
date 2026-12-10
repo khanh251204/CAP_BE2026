@@ -11,7 +11,16 @@ class ModelProvider(abc.ABC):
 
     def __init__(self, model_name: str, system_prompt: Optional[str] = None):
         self.model_name = model_name
+        # Có system_prompt riêng (benchmark/evaluation) thì luôn dùng nguyên văn, không cắt tỉa
+        self.custom_system_prompt = system_prompt is not None
         self.system_prompt = system_prompt or get_system_prompt()
+
+    def system_prompt_for(self, text: str) -> str:
+        """System prompt dùng cho câu nói này (cắt tỉa theo nội dung nếu dùng prompt mặc định)."""
+        if self.custom_system_prompt:
+            return self.system_prompt
+        from app.ai.prompts.main import build_system_prompt
+        return build_system_prompt(text)
 
     def extract_json(self, raw_text: str) -> Dict[str, Any]:
         """

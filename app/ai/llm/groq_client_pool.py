@@ -36,10 +36,29 @@ logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
-# Thời gian tạm bỏ qua một key sau khi nó lỗi (tối thiểu)
+# Thời gian tạm bỏ qua một key sau khi nó lỗi (tối thiểu) khi Groq không nói rõ bao lâu
 COOLDOWN_SECONDS = 60
+# 429 có kèm thời gian chờ (hạn mức token/phút): bỏ qua key đúng thời gian Groq báo, tối thiểu chừng này
+RATE_LIMIT_MIN_COOLDOWN_SECONDS = 1.0
 # Không bỏ qua một key quá 1 ngày dù Groq báo lâu hơn
 MAX_COOLDOWN_SECONDS = 24 * 3600
+
+
+def _max_wait_seconds() -> float:
+    """Tất cả key cùng bị 429: chờ key sớm nhất hồi lại nếu không quá chừng này (giây), rồi thử thêm 1 lượt."""
+    try:
+        return float(os.getenv("GROQ_RATE_LIMIT_MAX_WAIT", "20"))
+    except ValueError:
+        return 20.0
+
+def _request_timeout() -> float:
+    """Timeout mỗi request Groq (giây). Mặc định SDK là 60s: quá lâu, key kẹt sẽ làm app chờ cả phút
+    trước khi chuyển key dự phòng."""
+    try:
+        return float(os.getenv("GROQ_TIMEOUT", "20"))
+    except ValueError:
+        return 20.0
+
 
 # BE/.env (file này nằm ở BE/app/ai/llm/)
 _ENV_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", ".env")
@@ -76,6 +95,9 @@ def _retry_after_seconds(error: Exception) -> float:
         unit = {"h": 3600, "m": 60, "s": 1}
         parsed = sum(float(n) * unit[u] for n, u in _DURATION_PART.findall(match.group(1)))
         seconds = max(seconds, parsed)
+    if seconds > 0 and is_rate_limit_error(error):
+        # Hạn mức token/phút thường hồi lại sau vài chục giây: không khóa key cả phút
+        return min(max(seconds, RATE_LIMIT_MIN_COOLDOWN_SECONDS), MAX_COOLDOWN_SECONDS)
     return min(max(seconds, COOLDOWN_SECONDS), MAX_COOLDOWN_SECONDS)
 
 
@@ -125,13 +147,14 @@ class GroqFailoverClient:
 
     def _set_keys(self, keys: List[str]) -> None:
         """Dựng lại client; key cũ còn trong danh sách giữ nguyên trạng thái cooldown."""
-        # Khi có key dự phòng, SDK chỉ retry 1 lần để chuyển key nhanh hơn
-        max_retries = 1 if len(keys) > 1 else 2
+        # Có key dự phòng: SDK KHÔNG tự retry (trước đây SDK chờ retry-after ~14s trên chính key bị 429
+        # rồi pool mới đổi key). Pool tự đổi key ngay. Chỉ 1 key thì để SDK retry như cũ.
+        max_retries = 0 if len(keys) > 1 else 2
         old = dict(zip(self._keys, zip(self._clients, self._cooldown_until)))
         clients, cooldowns = [], []
         for k in keys:
             client, until = old.get(k, (None, 0.0))
-            clients.append(client or Groq(api_key=k, max_retries=max_retries))
+            clients.append(client or Groq(api_key=k, max_retries=max_retries, timeout=_request_timeout()))
             cooldowns.append(until)
         self._keys, self._clients, self._cooldown_until = list(keys), clients, cooldowns
 
@@ -181,29 +204,41 @@ class GroqFailoverClient:
         """
         self._reload_if_env_changed()
         last_error: Optional[Exception] = None
-        order = self._ordered_indexes()
 
-        for attempt, index in enumerate(order):
-            try:
-                result = fn(self._clients[index])
-                self._mark_ok(index)
-                if attempt > 0:
-                    logger.info(f"[Groq] Gọi thành công bằng key dự phòng #{index + 1}")
-                return result
-            except Exception as error:
-                if not _should_failover(error):
-                    raise
-                last_error = error
-                cooldown = _retry_after_seconds(error)
-                self._mark_failed(index, cooldown)
-                status = getattr(error, "status_code", type(error).__name__)
-                if attempt + 1 < len(order):
-                    logger.warning(
-                        f"[Groq] Key #{index + 1} lỗi ({status}), tạm nghỉ {int(cooldown)}s, "
-                        f"chuyển sang key #{order[attempt + 1] + 1}/{len(order)}"
-                    )
-                else:
-                    logger.error(f"[Groq] Key #{index + 1} lỗi ({status}), đã hết key dự phòng")
+        for round_no in range(2):
+            order = self._ordered_indexes()
+            all_rate_limited = True
+            for attempt, index in enumerate(order):
+                try:
+                    result = fn(self._clients[index])
+                    self._mark_ok(index)
+                    if attempt > 0 or round_no > 0:
+                        logger.info(f"[Groq] Gọi thành công bằng key #{index + 1}")
+                    return result
+                except Exception as error:
+                    if not _should_failover(error):
+                        raise
+                    last_error = error
+                    all_rate_limited = all_rate_limited and is_rate_limit_error(error)
+                    cooldown = _retry_after_seconds(error)
+                    self._mark_failed(index, cooldown)
+                    status = getattr(error, "status_code", type(error).__name__)
+                    if attempt + 1 < len(order):
+                        logger.warning(
+                            f"[Groq] Key #{index + 1} lỗi ({status}), tạm nghỉ {cooldown:.0f}s, "
+                            f"chuyển sang key #{order[attempt + 1] + 1}/{len(order)}"
+                        )
+                    else:
+                        logger.error(f"[Groq] Key #{index + 1} lỗi ({status}), đã thử hết {len(order)} key")
+
+            # Mọi key đều 429 và key sớm nhất sắp hồi lại: chờ ngắn rồi thử thêm 1 lượt
+            if round_no == 0 and all_rate_limited and len(order) > 1:
+                wait = self.seconds_until_available()
+                if 0 < wait <= _max_wait_seconds():
+                    logger.warning(f"[Groq] Tất cả key đang hết hạn mức, chờ {wait:.1f}s rồi thử lại")
+                    time.sleep(wait)
+                    continue
+            break
 
         raise last_error  # type: ignore[misc]
 
