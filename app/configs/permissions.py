@@ -89,6 +89,9 @@ PERMISSIONS: List[Dict[str, str]] = [
     {"code": "admin_closing:read", "module": "ADMIN_CLOSING", "description": "Xem chốt sổ, email báo cáo và cấu hình chốt sổ của mọi người dùng"},
     {"code": "admin_closing:manage", "module": "ADMIN_CLOSING", "description": "Mở lại / chốt lại kỳ, gửi lại email, sửa cấu hình chốt sổ của người dùng"},
 
+    {"code": "admin_feedback:read", "module": "ADMIN_FEEDBACK", "description": "Xem đánh giá / góp ý của người dùng"},
+    {"code": "admin_feedback:manage", "module": "ADMIN_FEEDBACK", "description": "Đổi trạng thái, ghi chú xử lý, xóa đánh giá"},
+
     {"code": "system:log_read", "module": "SYSTEM", "description": "Xem nhật ký hệ thống và audit log"},
     {"code": "system:setting_manage", "module": "SYSTEM", "description": "Sửa cài đặt ghi system log theo chức năng"},
     {"code": "rbac:read", "module": "SYSTEM", "description": "Xem vai trò và ma trận phân quyền"},

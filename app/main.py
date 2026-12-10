@@ -55,6 +55,7 @@ from app.routes.admin_closing_route import router as admin_closing_router
 from app.routes.admin_audit_route import router as admin_audit_router
 from app.routes.admin_ai_feature_route import router as admin_ai_feature_router
 from app.routes.admin_email_route import router as admin_email_router
+from app.routes.feedback_route import feedback_router, router as admin_feedback_router
 
 
 @asynccontextmanager
@@ -211,6 +212,7 @@ CORE_ROUTERS = [
     report_router,
     closing_router,
     stt_router,
+    feedback_router,
 ]
 
 
@@ -235,6 +237,7 @@ ADMIN_ROUTERS = [
     admin_audit_router,
     admin_ai_feature_router,
     admin_email_router,
+    admin_feedback_router,
 ]
 
 
