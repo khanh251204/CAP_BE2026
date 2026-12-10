@@ -172,9 +172,15 @@ ssh -N -L 8001:127.0.0.1:8000 -p <PROXY_PORT> root@<PROXY_HOST>
    VLLM_BASE_URL=http://127.0.0.1:8001/v1
    VLLM_API_KEY=vcb-secret-key-2026
    VLLM_MODEL=voicecash-4b
-   VLLM_TIMEOUT=60
+   VLLM_TIMEOUT=10
    LOCAL_STT_ENABLED=true
+   # GPU lỗi / bị tắt -> tự gọi Groq 27B cho câu đó, rồi bỏ qua GPU 120 giây trước khi thử lại
+   AI_FALLBACK_MODEL=qwen_27b
+   AI_FALLBACK_COOLDOWN_SECONDS=120
    ```
+   Đổi model chính / dự phòng: sửa 2 dòng `ACTIVE_AI_MODEL`, `AI_FALLBACK_MODEL` rồi khởi động lại BE.
+   Không thuê GPU nữa: `ACTIVE_AI_MODEL=qwen_27b` (để trống hoặc xóa `AI_FALLBACK_MODEL`).
+   Có `AI_FALLBACK_MODEL` thì để `VLLM_TIMEOUT` ngắn (khoảng 10 giây) để GPU treo không giữ người dùng lâu.
 2. Chạy BE local ở cổng **`8002`** (tách biệt hoàn toàn với cổng `8000` và `8001`):
    ```powershell
    uvicorn app.main:app --host 0.0.0.0 --port 8002 --reload

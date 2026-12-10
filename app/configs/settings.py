@@ -41,6 +41,14 @@ class Settings(BaseSettings):
         "qwen",
         description="Model LLM đang kích hoạt: qwen | groq_120b | vllm:voicecash-4b | local:<model>"
     )
+    AI_FALLBACK_MODEL: Optional[str] = Field(
+        None,
+        description="Model dự phòng khi model chính lỗi (vd. GPU thuê tắt): cùng cú pháp ACTIVE_AI_MODEL, vd qwen_27b. Trống = không dự phòng"
+    )
+    AI_FALLBACK_COOLDOWN_SECONDS: float = Field(
+        120,
+        description="Sau khi model chính lỗi, đi thẳng sang dự phòng trong bấy nhiêu giây rồi mới thử lại model chính"
+    )
 
     # 3a. Remote GPU Server (vLLM 4B + LoRA/Merged Fine-tune)
     VLLM_BASE_URL: str = Field(

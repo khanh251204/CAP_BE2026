@@ -61,7 +61,7 @@ class VLLMModel(ModelProvider):
         api_key: Optional[str] = None,
         system_prompt: Optional[str] = None,
         temperature: float = 0.0,
-        timeout: int = 60,
+        timeout: Optional[float] = None,
     ):
         name = model_name or os.getenv("VLLM_MODEL") or "Qwen/Qwen3-4B"
         self.use_compact_prompt = os.getenv("VLLM_USE_COMPACT_PROMPT", "true").strip().lower() != "false"
@@ -71,6 +71,13 @@ class VLLMModel(ModelProvider):
         self.base_url = raw_url.rstrip("/")
         self.api_key = (api_key or os.getenv("VLLM_API_KEY") or "").strip()
         self.temperature = temperature
+        # Đọc VLLM_TIMEOUT trong .env (trước đây bị bỏ qua, luôn chờ 60s). Có model dự phòng
+        # (AI_FALLBACK_MODEL) thì nên để ngắn (vd 10s) để GPU treo không giữ người dùng quá lâu.
+        if timeout is None:
+            try:
+                timeout = float(os.getenv("VLLM_TIMEOUT", "60"))
+            except ValueError:
+                timeout = 60.0
         self.timeout = timeout
         self.max_tokens = int(os.getenv("VLLM_MAX_TOKENS", "352"))
 
