@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     DB_MODE: str = Field("tidb", description="tidb | local")
     MYSQL_LOCAL_URL: Optional[str] = Field(None, description="MySQL local URL, dùng khi DB_MODE=local")
 
+    # Thư mục bản web của app mobile (`npx expo export --platform web` -> dist). Đặt thì BE trả luôn
+    # trang web ở "/", web và API dùng chung một địa chỉ (vd. một đường ngrok). Để trống: "/" trả JSON như cũ.
+    WEB_DIST_DIR: Optional[str] = Field(None, description="Thư mục dist bản web, BE phục vụ ở /")
+
     @property
     def DATABASE_URL(self) -> str:
         if self.DB_MODE.strip().lower() == "local":

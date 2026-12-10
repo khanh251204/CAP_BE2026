@@ -64,6 +64,9 @@ def bucket_for(request: Request) -> Optional[str]:
     path = request.url.path
     if request.method == "OPTIONS" or path.startswith(EXEMPT_PATHS) or path == "/":
         return None
+    # File của bản web (WEB_DIST_DIR) không tính vào giới hạn; mọi API đều nằm dưới /api/
+    if request.method in ("GET", "HEAD") and not path.startswith("/api/"):
+        return None
     if path.startswith(AUTH_PREFIX) and request.method == "POST" and not path.startswith(AUTH_EXEMPT):
         return "auth"
     if path.rstrip("/") == CHANGE_PASSWORD_PATH and request.method == "PUT":

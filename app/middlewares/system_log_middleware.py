@@ -111,6 +111,10 @@ def _should_skip_logging(request: Request) -> bool:
     if clean_path in ("", "/", "/health", "/ping"):
         return True
 
+    # 7. Bỏ qua file của bản web (WEB_DIST_DIR): mọi API đều nằm dưới /api/
+    if request.method in ("GET", "HEAD") and not path.startswith("/api/"):
+        return True
+
     return False
 
 
