@@ -50,6 +50,10 @@ from app.schemas.admin_dataset_schema import (
 )
 
 
+class ExportCancelled(Exception):
+    """Admin bấm Huỷ trong lúc xuất nền."""
+
+
 class AdminDatasetService:
 
     @staticmethod
@@ -620,6 +624,7 @@ class AdminDatasetService:
         db: Optional[Session] = None,
         audio_file: Optional[str] = None,
         user: Optional[User] = None,
+        correction_ctx: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         from app.ai.token_usage import summary as token_summary
 
@@ -638,7 +643,9 @@ class AdminDatasetService:
 
         correction = None
         if db is not None:
-            correction = AdminVoiceAiService._detect_user_correction(llm_data, None, db, voice_id=r.voice_id)
+            correction = AdminVoiceAiService._detect_user_correction(
+                llm_data, None, db, voice_id=r.voice_id, prefetch=correction_ctx
+            )
         data_type, in_feedback, in_dataset = cls._classify_datalake_tiers(
             record=r,
             llm_data=llm_data,
@@ -814,8 +821,11 @@ class AdminDatasetService:
         )
         registry = DataLakeService.load_training_registry()
         voice_users = cls._load_users_for_records(db, records)
+        correction_ctx = AdminVoiceAiService.prefetch_correction_context(db, records)
         dataset = [
-            cls._build_export_row(r, registry=registry, db=db, user=voice_users.get(r.voice_id))
+            cls._build_export_row(
+                r, registry=registry, db=db, user=voice_users.get(r.voice_id), correction_ctx=correction_ctx
+            )
             for r in records
         ]
 
@@ -891,7 +901,7 @@ class AdminDatasetService:
         if include_audio and records:
             audio_jobs = [(r.voice_id, r.audio_path) for r in records if r.audio_path]
             if audio_jobs:
-                with ThreadPoolExecutor(max_workers=8) as pool:
+                with ThreadPoolExecutor(max_workers=24) as pool:
                     futures = [pool.submit(cls._fetch_audio_bytes, vid, ap) for vid, ap in audio_jobs]
                     for fut in as_completed(futures):
                         vid, rel_name, content = fut.result()
@@ -900,6 +910,7 @@ class AdminDatasetService:
 
         registry = DataLakeService.load_training_registry()
         voice_users = cls._load_users_for_records(db, records)
+        correction_ctx = AdminVoiceAiService.prefetch_correction_context(db, records)
         dataset: List[Dict[str, Any]] = []
         for r in records:
             audio_entry = downloaded_audio.get(r.voice_id)
@@ -910,6 +921,7 @@ class AdminDatasetService:
                     db=db,
                     audio_file=audio_entry[0] if audio_entry else None,
                     user=voice_users.get(r.voice_id),
+                    correction_ctx=correction_ctx,
                 )
             )
 
@@ -951,6 +963,136 @@ class AdminDatasetService:
             history_id = entry["id"]
 
         return out_bytes, len(dataset), len(downloaded_audio), history_id
+
+    @classmethod
+    def export_bundle_to_file(
+        cls,
+        db: Session,
+        out_path: str,
+        intent: Optional[str] = None,
+        region: Optional[str] = None,
+        status_filter: Optional[str] = "ALL",
+        from_date: Optional[datetime] = None,
+        to_date: Optional[datetime] = None,
+        include_audio: bool = True,
+        limit: int = 2000,
+        admin_user_id: Optional[int] = None,
+        filename: Optional[str] = None,
+        on_progress: Optional[Any] = None,
+        is_cancelled: Optional[Any] = None,
+    ) -> Dict[str, Any]:
+        """Giống export_bundle_zip nhưng ghi thẳng ra file trên đĩa (dùng cho xuất nền).
+
+        Audio tải về đến đâu ghi vào zip đến đó, không giữ cả gói trong RAM.
+        on_progress(phase, done, total) báo tiến độ; is_cancelled() trả True thì dừng
+        (ném ExportCancelled, file dở dang do bên gọi xoá)."""
+
+        def report(phase: str, done: int, total: int) -> None:
+            if on_progress:
+                on_progress(phase, done, total)
+
+        def check_cancel() -> None:
+            if is_cancelled and is_cancelled():
+                raise ExportCancelled()
+
+        report("query", 0, 0)
+        records = cls._query_export_records(
+            db=db,
+            intent=intent,
+            region=region,
+            status_filter=status_filter,
+            from_date=from_date,
+            to_date=to_date,
+            limit=limit,
+        )
+        check_cancel()
+
+        zf: Optional[zipfile.ZipFile] = None
+        audio_names: Dict[int, str] = {}
+        try:
+            if include_audio:
+                zf = zipfile.ZipFile(out_path, mode="w", compression=zipfile.ZIP_DEFLATED)
+                audio_jobs = [(r.voice_id, r.audio_path) for r in records if r.audio_path]
+                total_audio = len(audio_jobs)
+                report("audio", 0, total_audio)
+                if audio_jobs:
+                    pool = ThreadPoolExecutor(max_workers=16)
+                    try:
+                        futures = [pool.submit(cls._fetch_audio_bytes, vid, ap) for vid, ap in audio_jobs]
+                        for done, fut in enumerate(as_completed(futures), start=1):
+                            check_cancel()
+                            vid, rel_name, content = fut.result()
+                            if rel_name and content:
+                                zf.writestr(rel_name, content, compress_type=zipfile.ZIP_STORED)
+                                audio_names[vid] = rel_name
+                            report("audio", done, total_audio)
+                    finally:
+                        # Huỷ giữa chừng: bỏ các lượt tải chưa chạy, không chờ chúng
+                        pool.shutdown(wait=False, cancel_futures=True)
+
+            registry = DataLakeService.load_training_registry()
+            voice_users = cls._load_users_for_records(db, records)
+            correction_ctx = AdminVoiceAiService.prefetch_correction_context(db, records)
+            dataset: List[Dict[str, Any]] = []
+            total_rows = len(records)
+            report("rows", 0, total_rows)
+            for i, r in enumerate(records, start=1):
+                if i % 50 == 0:
+                    check_cancel()
+                    report("rows", i, total_rows)
+                dataset.append(
+                    cls._build_export_row(
+                        r,
+                        registry=registry,
+                        db=db,
+                        audio_file=audio_names.get(r.voice_id),
+                        user=voice_users.get(r.voice_id),
+                        correction_ctx=correction_ctx,
+                    )
+                )
+            report("rows", total_rows, total_rows)
+            check_cancel()
+
+            report("file", 0, 0)
+            xlsx_bytes = cls._rows_to_xlsx_bytes(dataset)
+            check_cancel()
+            if zf is not None:
+                zf.writestr("dataset.xlsx", xlsx_bytes)
+                zf.writestr("dataset.csv", cls._rows_to_csv_bytes(dataset))
+                zf.writestr("dataset.json", json.dumps(dataset, ensure_ascii=False, indent=2))
+                zf.close()
+                zf = None
+            else:
+                with open(out_path, "wb") as f:
+                    f.write(xlsx_bytes)
+        finally:
+            if zf is not None:
+                zf.close()
+
+        history_id: Optional[str] = None
+        if dataset:
+            entry = DataLakeService.append_export_history({
+                "export_type": "ZIP_WITH_VOICE" if include_audio else "XLSX",
+                "filename": filename or os.path.basename(out_path),
+                "from_date": from_date.isoformat() if from_date else None,
+                "to_date": to_date.isoformat() if to_date else None,
+                "status_filter": (status_filter or "ALL").upper(),
+                "intent_filter": intent or None,
+                "include_audio": include_audio,
+                "record_count": len(dataset),
+                "audio_count": len(audio_names),
+                "voice_ids": [int(r.voice_id) for r in records],
+                "exported_by_id": admin_user_id,
+                "exported_by_name": cls._resolve_admin_name(db, admin_user_id),
+            })
+            history_id = entry["id"]
+
+        return {
+            "record_count": len(dataset),
+            "audio_count": len(audio_names),
+            "history_id": history_id,
+            "voice_ids": [int(r.voice_id) for r in records],
+        }
 
     @classmethod
     def preview_export_count(

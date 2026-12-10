@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import Optional, List, Dict, Any
 
 from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -26,6 +27,7 @@ from app.schemas.admin_dataset_schema import (
     AdminDatasetBulkVersionResponse,
 )
 from app.services.admin_dataset_service import AdminDatasetService
+from app.services.dataset_export_job_service import DatasetExportJobService
 
 
 class DatasetIngestRequest(BaseModel):
@@ -296,3 +298,48 @@ def cleanup_trained_audio(
     db: Session = Depends(get_db),
 ):
     return AdminDatasetService.cleanup_trained_audio(db=db, payload=data)
+
+
+# ---------- Xuất dataset chạy nền (không bị tunnel cắt khi xuất lâu) ----------
+_export_perm = [Depends(require_permission("admin_dataset:export"))]
+
+
+@router.post(
+    "/export-jobs",
+    summary="Tạo việc xuất dataset chạy nền",
+    description="Trả ngay mã việc. Hỏi tiến độ ở GET /export-jobs/{id}, xong thì tải ở /export-jobs/{id}/download.",
+    dependencies=_export_perm,
+)
+def create_export_job(
+    data: AdminDatasetExportBundleRequest,
+    current_admin_id: int = Depends(get_current_user_id),
+):
+    params = data.model_dump(mode="json")
+    return DatasetExportJobService.start(params, current_admin_id)
+
+
+@router.get("/export-jobs/{job_id}", summary="Tiến độ việc xuất nền", dependencies=_export_perm)
+def get_export_job(job_id: str):
+    return DatasetExportJobService.get(job_id)
+
+
+@router.post("/export-jobs/{job_id}/cancel", summary="Huỷ việc xuất nền", dependencies=_export_perm)
+def cancel_export_job(job_id: str):
+    return DatasetExportJobService.cancel(job_id)
+
+
+@router.get("/export-jobs/{job_id}/download", summary="Tải file của việc xuất đã xong", dependencies=_export_perm)
+def download_export_job(job_id: str):
+    job = DatasetExportJobService.file_for_download(job_id)
+    media_type = (
+        "application/zip"
+        if job.get("include_audio")
+        else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    headers = {
+        "X-Exported-Count": str(job.get("record_count") or 0),
+        "X-Audio-Count": str(job.get("audio_count") or 0),
+    }
+    if job.get("history_id"):
+        headers["X-Export-History-Id"] = str(job["history_id"])
+    return FileResponse(job["file_path"], media_type=media_type, filename=job["filename"], headers=headers)

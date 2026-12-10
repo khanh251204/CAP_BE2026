@@ -94,3 +94,6 @@ runtime/
 
 # Env rieng cho server (chua secret)
 .env.production
+
+# File xuất dataset chạy nền (Admin tải về, tự xoá sau 3 ngày)
+data_lake/exports/
