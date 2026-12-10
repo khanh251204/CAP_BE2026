@@ -485,6 +485,12 @@ async def confirm_action(
             corrected=body.corrected_transaction,
             user_id=current_user_id
         )
+        # Tên hàng sửa thành hàng chưa có → thêm sản phẩm mới cùng giao dịch (hoặc báo rõ vì sao không được)
+        new_product_error = await asyncio.to_thread(
+            AgentConfirmService.attach_new_product_specs, db, current_user_id, intent, payload
+        )
+        if new_product_error:
+            return new_product_error
 
     orig_snap = pending.get("original_ai_snapshot") if isinstance(pending, dict) else None
     if isinstance(orig_snap, dict):

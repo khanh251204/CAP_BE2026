@@ -13,6 +13,19 @@ from app.models.transaction_model import Transaction
 logger = logging.getLogger(__name__)
 
 
+def _norm(value: Any) -> str:
+    return " ".join(str(value or "").strip().lower().split())
+
+
+# Nghiệp vụ có dòng hàng → luồng tạo sản phẩm mới tương ứng
+_FLOW_BY_INTENT = {
+    "mua_hang": "purchase",
+    "nhap_hang": "purchase",
+    "nhap_kho": "stock_in",
+    "ban_hang": "sale",
+}
+
+
 class AgentConfirmService:
     @staticmethod
     def validate_and_prepare_payload(
@@ -250,6 +263,13 @@ class AgentConfirmService:
             payload["product_name"] = corr_dict.get("product_name") or corr_dict.get("product") or payload.get("product_name")
             if corr_dict.get("product_id"):
                 payload["product_id"] = corr_dict["product_id"]
+            elif _norm(payload.get("product_name")) != _norm(pending_payload.get("product_name")):
+                # Người dùng đổi tên hàng trên màn Xác nhận: bỏ mã sản phẩm cũ (nếu giữ, giao dịch bị ghi
+                # vào hàng cũ) → lúc lưu tra lại theo tên mới; spec hàng mới (nếu có) đổi theo tên mới
+                payload.pop("product_id", None)
+                spec = payload.get("new_product")
+                if isinstance(spec, dict):
+                    payload["new_product"] = {**spec, "product_name": payload["product_name"]}
             payload["quantity"] = qty
             payload["unit"] = corr_dict.get("unit") or payload.get("unit")
             payload["unit_price"] = price
@@ -447,3 +467,36 @@ class AgentConfirmService:
             correction_type = "CONFIRM_WITHOUT_CHANGE"
 
         return payload, diff, correction_type
+
+    @staticmethod
+    def attach_new_product_specs(db: Session, user_id: int, intent: str, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """
+        Sau khi người dùng sửa bản nháp: dòng hàng mang tên CHƯA CÓ trong danh mục mà bản nháp chưa đánh dấu
+        hàng mới (vd AI nghe ra "nho xanh" có sẵn, người dùng sửa thành "nho đen") → gắn spec hàng mới để
+        sản phẩm được thêm CÙNG giao dịch, theo đúng luật tạo mới của từng luồng (quyền, loại hình KD, giá/đơn vị).
+        Trả về phản hồi lỗi nếu luồng này không được tạo mới (vd bán hàng chưa từng nhập), ngược lại None.
+        """
+        flow = _FLOW_BY_INTENT.get(intent)
+        if not flow or not isinstance(payload, dict):
+            return None
+        from app.ai.intents.new_product_draft import prepare_new_product
+        from app.services.duplicate_guard import find_duplicate_product
+        from app.services.sales_policy import get_user_business_type
+
+        lines = payload.get("items") if isinstance(payload.get("items"), list) and payload.get("items") else [payload]
+        business_type = None
+        for line in lines:
+            if not isinstance(line, dict) or line.get("product_id") or isinstance(line.get("new_product"), dict):
+                continue
+            name = str(line.get("product_name") or line.get("product") or "").strip()
+            if not name or find_duplicate_product(db, user_id, name):
+                continue
+            if business_type is None:
+                business_type = get_user_business_type(db, user_id)
+            price = line.get("unit_price") if line.get("unit_price") is not None else line.get("price")
+            prepared = prepare_new_product(flow, intent, user_id, name, {"price": price, "unit": line.get("unit")}, business_type)
+            if "response" in prepared:
+                return prepared["response"]
+            line["new_product"] = prepared["spec"]
+        return None
+
