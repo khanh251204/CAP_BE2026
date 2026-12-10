@@ -27,7 +27,13 @@ MODEL_NAME = os.getenv("VLLM_MODEL", "voicecash-4b")
 LORA_PATH = os.getenv("VLLM_LORA_PATH", "/root/lora_v1.1")
 
 print(f"[1/3] Đang tải/lấy cache {BASE_MODEL} qua ModelScope...")
-base_dir = snapshot_download(BASE_MODEL)
+try:
+    # VLLM_BASE_MODEL là thư mục đã tải sẵn (vd. /root/qwen9b) -> dùng thẳng, không tải lại
+    base_dir = BASE_MODEL if os.path.isdir(BASE_MODEL) else snapshot_download(BASE_MODEL)
+except Exception as _e:  # ModelScope không có model / bị chặn -> lấy từ Hugging Face
+    print("ModelScope lỗi:", _e, "-> tải từ Hugging Face")
+    from huggingface_hub import snapshot_download as hf_snapshot_download
+    base_dir = hf_snapshot_download(BASE_MODEL)
 
 print("[2/3] Đang nạp base model vào GPU (BF16 + SDPA)...")
 tokenizer = AutoTokenizer.from_pretrained(base_dir)
@@ -80,7 +86,7 @@ async def chat_completions(req: Request):
     check_auth(req)
     body = await req.json()
     messages = body.get("messages", [])
-    max_tokens = min(int(body.get("max_tokens", 256)), 384)
+    max_tokens = min(int(body.get("max_tokens", 352)), 384)
     temperature = float(body.get("temperature", 0.0))
 
     try:

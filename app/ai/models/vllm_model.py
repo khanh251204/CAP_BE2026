@@ -72,6 +72,7 @@ class VLLMModel(ModelProvider):
         self.api_key = (api_key or os.getenv("VLLM_API_KEY") or "").strip()
         self.temperature = temperature
         self.timeout = timeout
+        self.max_tokens = int(os.getenv("VLLM_MAX_TOKENS", "352"))
 
     def predict(
         self,
@@ -105,6 +106,8 @@ class VLLMModel(ModelProvider):
             "model": self.model_name,
             "temperature": self.temperature,
             "response_format": {"type": "json_object"},
+            # Câu nhiều món sinh tới ~290 token; mặc định của server (256) cắt mất đuôi JSON
+            "max_tokens": self.max_tokens,
             # Qwen3.5 mặc định "suy nghĩ" trước khi trả lời (chậm, hỏng JSON); LoRA train với thinking tắt
             "chat_template_kwargs": {"enable_thinking": False},
             "messages": [
