@@ -166,11 +166,29 @@ def _has_zipformer_onnx(dir_path: str) -> bool:
     return any(f.startswith("encoder") and f.endswith(".onnx") for f in files)
 
 
+def _stt_num_threads() -> int:
+    """Số luồng CPU cho mỗi lần giải mã Zipformer (env STT_NUM_THREADS, mặc định 2).
+    Server 4 nhân còn chạy BE, MySQL, ffmpeg: dùng 2 luồng để không giành hết CPU."""
+    try:
+        return max(1, int(os.getenv("STT_NUM_THREADS", "2")))
+    except ValueError:
+        return 2
+
+
 class LocalWhisperService:
-    """Singleton STT service chạy model fine-tune 3 miền local (Zipformer ONNX / Whisper)."""
+    """Singleton STT service chạy model fine-tune 3 miền local (Zipformer ONNX / Whisper).
+
+    Mỗi lúc chỉ MỘT lần giải mã chạy (`_decode_lock`): trước đây chữ tạm (mỗi 0,5–0,75s, gửi lại
+    cả đoạn đã ghi) và lần chốt câu chạy chồng nhau, giành 4 nhân CPU, làm chậm lần chốt câu.
+    Chữ tạm gọi với `skip_if_busy=True`: đang bận hoặc có lần chốt câu đang chờ → bỏ qua (trả ""),
+    lần sau tự cập nhật. Lần chốt câu luôn xếp hàng chờ, không bị bỏ.
+    """
 
     def __init__(self):
         self._lock = threading.Lock()
+        self._decode_lock = threading.Lock()
+        self._final_waiting = 0
+        self._final_waiting_lock = threading.Lock()
         self._loaded = False
         self._backend: Optional[str] = None  # "sherpa_onnx" | "faster_whisper" | "transformers"
         self._model = None
@@ -271,7 +289,7 @@ class LocalWhisperService:
             encoder=os.path.join(model_dir, enc),
             decoder=os.path.join(model_dir, dec),
             joiner=os.path.join(model_dir, joi),
-            num_threads=4,
+            num_threads=_stt_num_threads(),
             sample_rate=16000,
             feature_dim=80,
             decoding_method="greedy_search",
@@ -330,7 +348,29 @@ class LocalWhisperService:
         self._device = device
         self._dtype = dtype
 
-    def transcribe_pcm_16k(self, audio_float32, allow_when_disabled: bool = False) -> str:
+    def is_busy(self) -> bool:
+        """Đang giải mã hoặc có lần chốt câu đang chờ: chữ tạm nên bỏ qua để nhường CPU."""
+        return self._decode_lock.locked() or self._final_waiting > 0
+
+    def _run_decode(self, fn, skip_if_busy: bool):
+        """Chạy `fn` khi giữ khoá giải mã. skip_if_busy=True mà đang bận → trả None ngay."""
+        if skip_if_busy:
+            if self._final_waiting > 0 or not self._decode_lock.acquire(blocking=False):
+                return None
+        else:
+            with self._final_waiting_lock:
+                self._final_waiting += 1
+            try:
+                self._decode_lock.acquire()
+            finally:
+                with self._final_waiting_lock:
+                    self._final_waiting -= 1
+        try:
+            return fn()
+        finally:
+            self._decode_lock.release()
+
+    def transcribe_pcm_16k(self, audio_float32, allow_when_disabled: bool = False, skip_if_busy: bool = False) -> str:
         """
         Nhận diện trực tiếp mảng numpy float32 [-1, 1] ở 16kHz mono trong RAM (không cần ghi file tạm),
         dùng cho WebSocket live transcription (pseudo-streaming ~70-150ms/lần).
@@ -349,10 +389,16 @@ class LocalWhisperService:
         self._ensure_loaded()
 
         if self._backend == "sherpa_onnx":
-            stream = self._model.create_stream()
-            stream.accept_waveform(16000, audio)
-            self._model.decode_stream(stream)
-            text = _format_zipformer_output(stream.result.text)
+            def _decode():
+                stream = self._model.create_stream()
+                stream.accept_waveform(16000, audio)
+                self._model.decode_stream(stream)
+                return stream.result.text
+
+            raw = self._run_decode(_decode, skip_if_busy)
+            if raw is None:
+                return ""
+            text = _format_zipformer_output(raw)
         else:
             # Fallback cho Whisper/CT2 nếu model active không phải Zipformer
             import tempfile
@@ -365,7 +411,7 @@ class LocalWhisperService:
                     wf.setsampwidth(2)
                     wf.setframerate(16000)
                     wf.writeframes(pcm16.tobytes())
-                return self.transcribe(tmp_path)
+                return self.transcribe(tmp_path, skip_if_busy=skip_if_busy)
             finally:
                 if os.path.exists(tmp_path):
                     os.remove(tmp_path)
@@ -374,23 +420,19 @@ class LocalWhisperService:
             return ""
         return text
 
-    def transcribe(self, file_path: str) -> str:
-        if not os.path.exists(file_path):
-            raise FileNotFoundError(f"Không tìm thấy file: {file_path}")
-
-        self._ensure_loaded()
-
+    def _decode_file(self, file_path: str) -> str:
+        """Giải mã một file WAV (gọi trong khoá giải mã)."""
         if self._backend == "sherpa_onnx":
             wav = _read_wav_mono_16k(file_path)
             stream = self._model.create_stream()
             stream.accept_waveform(16000, wav)
             self._model.decode_stream(stream)
-            text = _format_zipformer_output(stream.result.text)
+            return _format_zipformer_output(stream.result.text)
         elif self._backend == "faster_whisper":
             segments, _ = self._model.transcribe(
                 file_path, language="vi", beam_size=1, temperature=0.0, vad_filter=False
             )
-            text = " ".join(seg.text.strip() for seg in segments if seg.text).strip()
+            return " ".join(seg.text.strip() for seg in segments if seg.text).strip()
         else:
             import torch
 
@@ -401,7 +443,17 @@ class LocalWhisperService:
                 gen_ids = self._model.generate(
                     input_features, language="vi", task="transcribe", max_new_tokens=128, num_beams=1
                 )
-            text = self._processor.tokenizer.batch_decode(gen_ids, skip_special_tokens=True)[0].strip()
+            return self._processor.tokenizer.batch_decode(gen_ids, skip_special_tokens=True)[0].strip()
+
+    def transcribe(self, file_path: str, skip_if_busy: bool = False) -> str:
+        if not os.path.exists(file_path):
+            raise FileNotFoundError(f"Không tìm thấy file: {file_path}")
+
+        self._ensure_loaded()
+
+        text = self._run_decode(lambda: self._decode_file(file_path), skip_if_busy)
+        if text is None:
+            return ""
 
         if is_speech_hallucination(text):
             return ""

@@ -355,6 +355,9 @@ async def create_partial_transcription(file: UploadFile = File(...)):
     content = await file.read()
     if not content or len(content) > 10 * 1024 * 1024:
         return {"success": False, "text": ""}
+    # Zipformer đang bận (chốt câu / chữ tạm khác) → bỏ lần này, khỏi tốn ffmpeg; app giữ chữ tạm cũ
+    if local_whisper_service.is_busy():
+        return {"success": True, "text": "", "skipped": True}
 
     ffmpeg_cmd = getattr(getattr(pipeline, "decoder", None), "ffmpeg_cmd", None) or "ffmpeg"
 
@@ -369,7 +372,7 @@ async def create_partial_transcription(file: UploadFile = File(...)):
         if not proc.stdout or len(proc.stdout) < 3200:
             return ""
         audio_np = np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
-        return local_whisper_service.transcribe_pcm_16k(audio_np, allow_when_disabled=True)
+        return local_whisper_service.transcribe_pcm_16k(audio_np, allow_when_disabled=True, skip_if_busy=True)
 
     try:
         text = await asyncio.to_thread(_decode_and_transcribe)
@@ -456,8 +459,9 @@ async def live_transcription_ws(
         audio_np = np.frombuffer(bytes(pcm_buffer), dtype=np.int16).astype(np.float32) / 32768.0
         dur_sec = round(len(audio_np) / SAMPLE_RATE, 2)
         t0 = time.perf_counter()
+        # Chữ tạm: bận thì bỏ qua (trả ""); chốt câu: xếp hàng chờ
         text = await asyncio.to_thread(
-            local_whisper_service.transcribe_pcm_16k, audio_np, True
+            local_whisper_service.transcribe_pcm_16k, audio_np, True, event_name == "PARTIAL"
         )
         lat_ms = round((time.perf_counter() - t0) * 1000.0, 1)
 
