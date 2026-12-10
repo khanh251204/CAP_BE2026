@@ -1,9 +1,12 @@
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, status
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from fastapi.exceptions import RequestValidationError
 logger = logging.getLogger(__name__)
@@ -267,11 +270,41 @@ def health_check():
 
 
 # =====================================================
-# ROOT
+# ROOT / WEB
+# Đặt WEB_DIST_DIR thì "/" là bản web của app mobile, cùng địa chỉ với API (/api/v1).
+# Mount đặt sau cùng nên mọi route API ở trên vẫn được khớp trước.
 # =====================================================
 
-@app.get("/")
-def root():
-    return {
-        "message": "Expense Tracker Backend is Running!"
-    }
+# Header mặc định (SecurityHeadersMiddleware) chặn micro; trang web cần micro để ghi âm giọng nói
+WEB_PERMISSIONS_POLICY = "camera=(), microphone=(self), geolocation=(), payment=()"
+
+
+class WebAppFiles(StaticFiles):
+    """File tĩnh của bản web. Đường dẫn không có file (vd. tải lại trang) trả index.html."""
+
+    async def get_response(self, path: str, scope):
+        try:
+            response = await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            rel = path.replace("\\", "/")
+            if exc.status_code != 404 or rel == "api" or rel.startswith("api/"):
+                raise
+            response = await super().get_response("index.html", scope)
+        response.headers["Permissions-Policy"] = WEB_PERMISSIONS_POLICY
+        return response
+
+
+_web_dir = Path(settings.WEB_DIST_DIR) if settings.WEB_DIST_DIR else None
+
+if _web_dir and (_web_dir / "index.html").is_file():
+    app.mount("/", WebAppFiles(directory=_web_dir, html=True), name="web")
+    logger.info("[Web] Phục vụ bản web tại / từ %s", _web_dir)
+else:
+    if _web_dir:
+        logger.warning("[Web] WEB_DIST_DIR=%s không có index.html, bỏ qua", _web_dir)
+
+    @app.get("/")
+    def root():
+        return {
+            "message": "Expense Tracker Backend is Running!"
+        }
