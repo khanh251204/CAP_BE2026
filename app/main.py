@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.websockets import WebSocketClose
 
 from fastapi.exceptions import RequestValidationError
 logger = logging.getLogger(__name__)
@@ -281,6 +282,13 @@ WEB_PERMISSIONS_POLICY = "camera=(), microphone=(self), geolocation=(), payment=
 
 class WebAppFiles(StaticFiles):
     """File tĩnh của bản web. Đường dẫn không có file (vd. tải lại trang) trả index.html."""
+
+    async def __call__(self, scope, receive, send):
+        # Websocket sai đường dẫn (vd. app cũ gọi /ws/closing) rơi vào mount "/": đóng như khi không có route
+        if scope["type"] != "http":
+            await WebSocketClose()(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
 
     async def get_response(self, path: str, scope):
         try:
