@@ -322,9 +322,17 @@ class SystemLogMiddleware(BaseHTTPMiddleware):
             from app.services.app_setting_service import get_system_log_settings
             log_cfg = get_system_log_settings()
 
+            # Admin chọn nhóm API / đường dẫn không cần ghi log -> bỏ qua hẳn request đó
+            from app.configs.system_log_settings import feature_for_path
+            from app.services.app_setting_service import is_path_excluded
+            api_skipped = (
+                not log_cfg["api_enabled"].get(feature_for_path(path), True)
+                or is_path_excluded(path, log_cfg["excluded_paths"])
+            )
+
             # Admin có thể tắt ghi request thành công: chỉ giữ WARNING / ERROR để nhẹ DB
             # (không dùng return trong finally: sẽ nuốt kết quả / lỗi của request)
-            if level != SystemLogLevel.INFO.value or log_cfg["log_success_requests"]:
+            if not api_skipped and (level != SystemLogLevel.INFO.value or log_cfg["log_success_requests"]):
                 query_params_dict = dict(request.query_params)
                 masked_query_params = mask_sensitive_data(query_params_dict)
 

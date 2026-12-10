@@ -64,6 +64,10 @@ class AdminClosingPeriodItem(BaseModel):
     total_receivable: Decimal
     total_payable: Decimal
     total_inventory_value: Optional[Decimal] = Decimal("0.00")
+    # Có trong email chốt sổ, lưu lúc chốt. null: kỳ chốt trước khi lưu 3 số này
+    cogs: Optional[Decimal] = None
+    operating_expense: Optional[Decimal] = None
+    profit: Optional[Decimal] = None
     status: str
     note: Optional[str] = None
     closed_at: Optional[str] = None
@@ -135,4 +139,55 @@ class AdminClosingSettingItem(ClosingSettingResponse):
 
 class AdminClosingSettingListResponse(BaseModel):
     items: List[AdminClosingSettingItem] = Field(default_factory=list)
+    pagination: AdminPagination
+
+
+# ========================================
+# Daily status (ai đã / chưa chốt sổ một ngày)
+# ========================================
+
+class AdminClosingDailySchedule(BaseModel):
+    period_type: str
+    closing_time: str
+
+
+class AdminClosingDailyClosing(BaseModel):
+    closing_id: int
+    period_type: str
+    period_start: str
+    period_end: str
+    status: str
+    closed_at: Optional[str] = None
+
+
+class AdminClosingDailyTotals(BaseModel):
+    """Tạm tính từ giao dịch trong ngày, có cả giao dịch chưa chốt."""
+    transaction_count: int = 0
+    total_amount: Decimal = Decimal("0")
+    total_sales: Decimal = Decimal("0")
+    total_purchase: Decimal = Decimal("0")
+    total_expense: Decimal = Decimal("0")
+
+
+class AdminClosingDailyItem(AdminClosingDailyTotals):
+    user: AdminClosingUserBrief
+    closing_status: Literal["CLOSED", "REOPENED", "OPEN", "NOT_CLOSED"]
+    closing: Optional[AdminClosingDailyClosing] = None
+    auto_close: bool = False
+    auto_close_schedules: List[AdminClosingDailySchedule] = Field(default_factory=list)
+
+
+class AdminClosingDailySummary(AdminClosingDailyTotals):
+    total_users: int = 0
+    closed_users: int = 0
+    not_closed_users: int = 0
+    auto_close_users: int = 0
+    users_with_transactions: int = 0
+    not_closed_with_transactions: int = 0
+
+
+class AdminClosingDailyStatusResponse(BaseModel):
+    date: str
+    summary: AdminClosingDailySummary
+    items: List[AdminClosingDailyItem]
     pagination: AdminPagination

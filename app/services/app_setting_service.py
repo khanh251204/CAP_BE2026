@@ -10,7 +10,9 @@ import logging
 import threading
 import time
 from contextlib import contextmanager
-from typing import Any, Dict, Iterator, Optional
+from typing import Any, Dict, Iterator, List, Optional
+
+from app.configs.system_log_settings import API_PREFIX, FEATURES as SYSTEM_LOG_API_FEATURES
 
 logger = logging.getLogger(__name__)
 
@@ -41,8 +43,48 @@ DEFAULTS: Dict[str, Any] = {
         "store_request_body": True,
         "retention_days": 30,
         "error_retention_days": 90,
+        # Nhóm API nào được ghi log (mã nhóm theo app/configs/system_log_settings.FEATURES); tắt = không ghi request của nhóm đó
+        "api_enabled": {code: True for code, _, _, _ in SYSTEM_LOG_API_FEATURES},
+        # Đường dẫn API không ghi log (khớp đúng hoặc mọi đường dẫn con), vd "/api/v1/reports" hoặc "/reports"
+        "excluded_paths": [],
     },
 }
+
+MAX_EXCLUDED_PATHS = 100
+MAX_PATH_LENGTH = 200
+
+
+def _clean_paths(value: Any) -> List[str]:
+    """Danh sách đường dẫn admin nhập -> đã chuẩn hoá (bắt đầu bằng '/', bỏ '/' cuối, bỏ trùng). Sai -> SettingError."""
+    if not isinstance(value, list):
+        raise SettingError("system_log.excluded_paths phải là danh sách đường dẫn")
+    out: List[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise SettingError("Mỗi đường dẫn phải là chuỗi")
+        path = item.strip().split("?", 1)[0].rstrip("/")
+        if not path:
+            continue
+        if not path.startswith("/"):
+            raise SettingError(f"Đường dẫn phải bắt đầu bằng '/': {item.strip()}")
+        if len(path) > MAX_PATH_LENGTH or any(ch.isspace() for ch in path):
+            raise SettingError(f"Đường dẫn không hợp lệ: {item.strip()[:60]}")
+        if path not in out:
+            out.append(path)
+    if len(out) > MAX_EXCLUDED_PATHS:
+        raise SettingError(f"Tối đa {MAX_EXCLUDED_PATHS} đường dẫn bỏ qua")
+    return out
+
+
+def is_path_excluded(path: str, excluded: List[str]) -> bool:
+    """Đường dẫn request có nằm trong danh sách bỏ qua không (nhập có hoặc không có tiền tố /api/v1 đều được)."""
+    p = (path or "").rstrip("/")
+    short = p[len(API_PREFIX):] if p.startswith(API_PREFIX) else p
+    for pre in excluded:
+        for candidate in (p, short):
+            if candidate == pre or candidate.startswith(pre + "/"):
+                return True
+    return False
 
 LIMITS = {
     ("audit", "retention_days"): (0, 3650),
@@ -77,7 +119,14 @@ def _merge(base: Dict[str, Any], patch: Dict[str, Any], strict: bool) -> Dict[st
                     raise SettingError(f"Cài đặt không tồn tại: {section}.{key}")
                 continue
             default = DEFAULTS[section][key]
-            if isinstance(default, dict):  # audit.enabled
+            if isinstance(default, list):  # system_log.excluded_paths
+                try:
+                    out[section][key] = _clean_paths(value)
+                except SettingError:
+                    if strict:
+                        raise
+                continue
+            if isinstance(default, dict):  # audit.enabled, system_log.api_enabled
                 if not isinstance(value, dict):
                     if strict:
                         raise SettingError(f"{section}.{key} phải là một đối tượng")

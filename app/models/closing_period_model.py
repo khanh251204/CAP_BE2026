@@ -91,6 +91,11 @@ class ClosingPeriod(Base):
         default=0.00
     )
 
+    # Số trong email chốt sổ (lưu lúc chốt). NULL: kỳ chốt trước khi có cột này.
+    cogs = Column(Numeric(15, 2), nullable=True)
+    operating_expense = Column(Numeric(15, 2), nullable=True)
+    profit = Column(Numeric(15, 2), nullable=True)
+
     status = Column(
         Enum("CLOSED", "REOPENED", "OPEN", name="closing_status_enum"),
         nullable=False,

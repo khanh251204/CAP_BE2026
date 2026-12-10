@@ -42,6 +42,10 @@ class ClosingEmailService:
         cogs_val = safe_int(summary.get("cogs"))
         op_expense_val = safe_int(summary.get("operating_expense"))
         profit_val = safe_int(summary.get("profit"))
+
+        # Gửi lại email của kỳ chốt cũ: 3 số này chưa được lưu → ghi "—" thay vì 0 đ
+        def money(key: str, val: int) -> str:
+            return "—" if summary.get(key) is None else f"{val:,} đ"
         total_receivable_val = safe_int(summary.get("total_receivable"))
         total_payable_val = safe_int(summary.get("total_payable"))
 
@@ -69,15 +73,15 @@ class ClosingEmailService:
                 </tr>
                 <tr style="border-bottom: 1px solid #e2e8f0;">
                     <td style="padding: 10px;"><strong>Giá vốn hàng bán (COGS):</strong></td>
-                    <td style="padding: 10px; text-align: right; color: #64748b; font-weight: bold;">{cogs_val:,} đ</td>
+                    <td style="padding: 10px; text-align: right; color: #64748b; font-weight: bold;">{money('cogs', cogs_val)}</td>
                 </tr>
                 <tr style="background-color: #f8fafc; border-bottom: 1px solid #e2e8f0;">
                     <td style="padding: 10px;"><strong>Chi phí hoạt động:</strong></td>
-                    <td style="padding: 10px; text-align: right; color: #dc2626; font-weight: bold;">{op_expense_val:,} đ</td>
+                    <td style="padding: 10px; text-align: right; color: #dc2626; font-weight: bold;">{money('operating_expense', op_expense_val)}</td>
                 </tr>
                 <tr style="background-color: #eff6ff; border-bottom: 2px solid #3b82f6;">
                     <td style="padding: 10px;"><strong>Lợi nhuận ước tính:</strong></td>
-                    <td style="padding: 10px; text-align: right; color: {'#16a34a' if profit_val >= 0 else '#dc2626'}; font-weight: bold; font-size: 16px;">{profit_val:,} đ</td>
+                    <td style="padding: 10px; text-align: right; color: {'#16a34a' if profit_val >= 0 else '#dc2626'}; font-weight: bold; font-size: 16px;">{money('profit', profit_val)}</td>
                 </tr>
                 <tr style="border-bottom: 1px solid #e2e8f0;">
                     <td style="padding: 10px;"><strong>Tổng nhập hàng (Mua hàng):</strong></td>

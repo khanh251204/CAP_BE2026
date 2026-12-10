@@ -17,6 +17,9 @@ from app.models.bom_model import BillOfMaterial
 from app.models.user_model import User
 from app.models.inventory_model import InventoryTransaction
 from app.models.transactionDetail_model import TransactionDetail
+from app.models.transaction_model import Transaction
+from app.models.intent_model import Intent
+from app.services.reports.fifo_cost import PURCHASE_INTENTS
 from app.repositories.inventory.inventory_stock_repo import InventoryStockRepository
 
 
@@ -147,6 +150,7 @@ class AdminProductService:
         inv_repo = InventoryStockRepository(db)
         stock_map = inv_repo.get_latest_stocks_batch([(p.user_id, p.product_id) for p in products])
         bom_map = _load_bom_map(db, [p.product_id for p in products])
+        purchase_map = _load_latest_purchase_map(db, [p.product_id for p in products])
         items = []
         for p in products:
             user_obj = p.user
@@ -159,6 +163,7 @@ class AdminProductService:
                     stock_quantity=stock,
                     user=user_obj,
                     bom_items=bom_map.get(p.product_id, []),
+                    purchase=purchase_map.get(p.product_id),
                 )
             )
 
@@ -217,11 +222,13 @@ class AdminProductService:
             user_obj = db.query(User).filter(User.user_id == product.user_id).first()
 
         bom_map = _load_bom_map(db, [product.product_id])
+        purchase_map = _load_latest_purchase_map(db, [product.product_id])
         data = _serialize_product_item(
             product,
             stock_quantity=stock_quantity,
             user=user_obj,
             bom_items=bom_map.get(product.product_id, []),
+            purchase=purchase_map.get(product.product_id),
         )
         data.update({
             "total_imported": total_imported,
@@ -291,6 +298,43 @@ def _serialize_user(user: Optional[User]) -> Optional[Dict]:
     }
 
 
+def _load_latest_purchase_map(db: Session, product_ids: List[int]) -> Dict[int, Dict]:
+    """
+    Giá nhập gần nhất của từng sản phẩm: dòng chi tiết mới nhất của giao dịch nhập / mua hàng
+    (cùng cách lấy với `latest_purchase_price` khi tính giá vốn). 1 truy vấn cho cả trang.
+    """
+    ids = [pid for pid in set(product_ids) if pid]
+    if not ids:
+        return {}
+    ranked = (
+        select(
+            TransactionDetail.product_id.label("product_id"),
+            TransactionDetail.unit_price.label("unit_price"),
+            TransactionDetail.unit.label("unit"),
+            Transaction.transaction_date.label("purchased_at"),
+            func.row_number().over(
+                partition_by=TransactionDetail.product_id,
+                order_by=(Transaction.transaction_date.desc(), TransactionDetail.detail_id.desc()),
+            ).label("rn"),
+        )
+        .join(Transaction, TransactionDetail.transaction_id == Transaction.transaction_id)
+        .join(Intent, Transaction.intent_id == Intent.intent_id)
+        .where(
+            TransactionDetail.product_id.in_(ids),
+            Intent.intent_name.in_(PURCHASE_INTENTS),
+            TransactionDetail.unit_price.isnot(None),
+        )
+        .subquery()
+    )
+    rows = db.execute(
+        select(ranked.c.product_id, ranked.c.unit_price, ranked.c.unit, ranked.c.purchased_at).where(ranked.c.rn == 1)
+    ).all()
+    return {
+        r.product_id: {"price": _safe_float(r.unit_price), "unit": r.unit, "at": r.purchased_at}
+        for r in rows
+    }
+
+
 def _load_bom_map(db: Session, product_ids: List[int]) -> Dict[int, List[Dict]]:
     """Tải hàng loạt định lượng BOM đang hoạt động theo danh sách finished_product_id."""
     if not product_ids:
@@ -322,6 +366,7 @@ def _serialize_product_item(
     stock_quantity: float = 0.0,
     user: Optional[User] = None,
     bom_items: Optional[List[Dict]] = None,
+    purchase: Optional[Dict] = None,
 ) -> Dict:
     owner_obj = user if user is not None else getattr(p, "user", None)
     owner_dict = _serialize_user(owner_obj)
@@ -348,6 +393,9 @@ def _serialize_product_item(
         "img": p.img,
         "default_unit": p.default_unit,
         "unit_price": _safe_float(p.unit_price),
+        "purchase_price": purchase["price"] if purchase else None,
+        "purchase_unit": purchase["unit"] if purchase else None,
+        "purchase_at": purchase["at"] if purchase else None,
         "min_quantity": _safe_float(p.min_quantity),
         "is_active": p.is_active,
         "stock_quantity": stock_quantity,

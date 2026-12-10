@@ -1,5 +1,5 @@
 """Admin: xem / đổi cài đặt ghi vết và thống kê dung lượng các bảng log."""
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
@@ -8,6 +8,7 @@ from app.models.app_setting_model import AppSetting
 from app.models.audit_log_model import AuditLog
 from app.models.system_log_model import SystemLog
 from app.services import app_setting_service as settings_svc
+from app.configs.system_log_settings import API_PREFIX, FEATURES as API_FEATURES, GROUPS as API_GROUPS
 
 
 def _table_sizes(db: Session) -> Dict[str, int]:
@@ -57,7 +58,17 @@ def read_settings(db: Session) -> Dict[str, Any]:
         "updated_at": row.updated_at.isoformat() if row and row.updated_at else None,
         "updated_by": row.updated_by if row else None,
         "usage": usage(db),
+        "api_features": api_feature_catalog(),
     }
+
+
+def api_feature_catalog() -> List[Dict[str, Any]]:
+    """Các nhóm API để admin bật / tắt ghi log: mã, tên, nhóm (mobile / admin), các tiền tố đường dẫn."""
+    return [
+        {"code": code, "label": label, "group": group, "group_label": API_GROUPS.get(group, group),
+         "paths": [API_PREFIX + p for p in prefixes]}
+        for code, label, group, prefixes in API_FEATURES
+    ]
 
 
 def update_settings(db: Session, patch: Dict[str, Any], user_id: Optional[int]) -> Dict[str, Any]:

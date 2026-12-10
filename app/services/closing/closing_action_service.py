@@ -140,6 +140,9 @@ class ClosingActionService:
             closing_period.total_receivable = summary["total_receivable"]
             closing_period.total_payable = summary["total_payable"]
             closing_period.total_inventory_value = inv_val
+            closing_period.cogs = summary.get("cogs")
+            closing_period.operating_expense = summary.get("operating_expense")
+            closing_period.profit = summary.get("profit")
             closing_period.status = "CLOSED"
             closing_period.note = note or existing.note
             closing_period.closed_at = datetime.now()
@@ -156,6 +159,10 @@ class ClosingActionService:
                 total_receivable=summary["total_receivable"],
                 total_payable=summary["total_payable"],
                 total_inventory_value=inv_val,
+                # Lưu cùng số với email để xem lại / gửi lại email không bị lệch
+                cogs=summary.get("cogs"),
+                operating_expense=summary.get("operating_expense"),
+                profit=summary.get("profit"),
                 status="CLOSED",
                 note=note,
                 closed_at=datetime.now()

@@ -3,6 +3,7 @@ Admin Closing Management — Router
 
 Endpoints:
   GET   /admin/closing/overview                       — Thống kê tổng quan chốt sổ toàn hệ thống
+  GET   /admin/closing/daily-status                   — Ai đã / chưa chốt sổ một ngày + tổng giao dịch trong ngày
   GET   /admin/closing/periods                        — Danh sách kỳ chốt (cross-user, filter, sort, phân trang)
   GET   /admin/closing/periods/{id}                   — Chi tiết kỳ chốt + lịch sử email
   GET   /admin/closing/periods/{id}/transactions      — Drill-down giao dịch thuộc kỳ
@@ -23,6 +24,7 @@ from sqlalchemy.orm import Session
 from app.configs.database import get_db
 from app.configs.jwt import authenticate_user, require_permission, require_admin_area
 from app.schemas.admin_closing_schema import (
+    AdminClosingDailyStatusResponse,
     AdminClosingOverviewResponse,
     AdminClosingPeriodDetailResponse,
     AdminClosingPeriodListResponse,
@@ -57,6 +59,41 @@ def _admin_id(current_admin: dict) -> int:
 )
 def get_overview(db: Session = Depends(get_db)):
     return AdminClosingService.get_overview(db)
+
+
+# =========================================================
+# DAILY STATUS
+# =========================================================
+@router.get(
+    "/daily-status",
+    response_model=AdminClosingDailyStatusResponse,
+    summary="Ai đã / chưa chốt sổ trong một ngày (Admin)",
+    description=(
+        "Mỗi chủ sổ: đã chốt ngày đó chưa (kỳ CLOSED ngày / tháng / quý / năm chứa ngày), có bật tự động chốt không, "
+        "số giao dịch và tổng tiền trong ngày (tạm tính, có cả người chưa chốt). Kèm tổng hợp toàn hệ thống."
+    ),
+    dependencies=[Depends(require_permission("admin_closing:read"))],
+)
+def get_daily_status(
+    day: Optional[date] = Query(None, alias="date", description="YYYY-MM-DD, mặc định hôm nay"),
+    page: int = Query(1, ge=1),
+    limit: int = Query(20, ge=1, le=100),
+    search: Optional[str] = Query(None, description="Tên, email, số điện thoại"),
+    closed: Optional[bool] = Query(None, description="true: đã chốt, false: chưa chốt"),
+    auto_close: Optional[bool] = Query(None, description="Lọc theo bật tự động chốt"),
+    has_transactions: Optional[bool] = Query(None, description="Lọc người có giao dịch trong ngày"),
+    db: Session = Depends(get_db),
+):
+    return AdminClosingService.get_daily_status(
+        db,
+        day=day,
+        page=page,
+        limit=limit,
+        search=search,
+        closed=closed,
+        auto_close=auto_close,
+        has_transactions=has_transactions,
+    )
 
 
 # =========================================================

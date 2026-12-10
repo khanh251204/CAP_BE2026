@@ -12,13 +12,14 @@ Không bao giờ xóa cứng kỳ chốt: lịch sử chốt sổ là dữ liệ
 Mọi thao tác ghi đều được ghi vết vào System Log.
 """
 import logging
+from decimal import Decimal
 from datetime import date, datetime, timedelta
 from math import ceil
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import HTTPException, status
-from sqlalchemy import cast, desc, func, or_, String
+from sqlalchemy import and_, case, cast, desc, func, or_, String
 from sqlalchemy.orm import Session, joinedload
 
 from app.models.closing_period_model import ClosingPeriod
@@ -107,6 +108,10 @@ def _serialize_period(
         "total_receivable": period.total_receivable or 0,
         "total_payable": period.total_payable or 0,
         "total_inventory_value": period.total_inventory_value or 0,
+        # Số có trong email, lưu lúc chốt; None ở kỳ chốt cũ
+        "cogs": period.cogs,
+        "operating_expense": period.operating_expense,
+        "profit": period.profit,
         "status": period.status,
         "note": period.note,
         "closed_at": _iso(period.closed_at),
@@ -239,6 +244,184 @@ class AdminClosingService:
                     db.query(ClosingSetting.user_id).filter(ClosingSetting.is_active == True)  # noqa: E712
                 )
             ).scalar() or 0,
+        }
+
+    # =============================================
+    # DAILY STATUS: ai đã / chưa chốt sổ một ngày
+    # =============================================
+    @staticmethod
+    def get_daily_status(
+        db: Session,
+        day: Optional[date] = None,
+        page: int = 1,
+        limit: int = 20,
+        search: Optional[str] = None,
+        closed: Optional[bool] = None,
+        auto_close: Optional[bool] = None,
+        has_transactions: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        """
+        Mỗi chủ sổ (không tính tài khoản ADMIN) trong ngày `day`:
+        - Đã chốt chưa: có kỳ CLOSED (ngày / tháng / quý / năm) chứa ngày đó, ưu tiên kỳ lớn nhất như closing_guard.
+        - Có bật tự động chốt không (lịch đang bật và auto_close).
+        - Số giao dịch / tổng tiền trong ngày, tạm tính từ giao dịch thật nên có cả người chưa chốt.
+        Số người dùng nhỏ nên lọc / phân trang trong bộ nhớ, mỗi loại dữ liệu chỉ 1 truy vấn theo lô.
+        """
+        from app.models.category_model import Category
+        from app.models.intent_model import Intent
+        from app.models.role_permission_model import Role
+        from app.models.transaction_model import Transaction
+        from app.services.closing.closing_guard import _TYPE_RANK
+
+        day = day or datetime.now().date()
+
+        users_q = (
+            db.query(User)
+            .outerjoin(Role, User.role_id == Role.role_id)
+            .options(joinedload(User.store_rel))
+            .filter(or_(Role.role_name.is_(None), Role.role_name != "ADMIN"))
+        )
+        if search and search.strip():
+            term = search.strip()
+            users_q = users_q.filter(or_(
+                User.full_name.ilike(f"%{term}%"),
+                User.email.ilike(f"%{term}%"),
+                User.phone_number.ilike(f"%{term}%"),
+            ))
+        users = users_q.order_by(User.user_id.asc()).all()
+
+        # Kỳ chốt chứa ngày `day`
+        periods_by_user: Dict[int, List[ClosingPeriod]] = {}
+        for cp in db.query(ClosingPeriod).filter(
+            ClosingPeriod.period_start <= day,
+            ClosingPeriod.period_end >= day,
+        ).all():
+            periods_by_user.setdefault(cp.user_id, []).append(cp)
+
+        # Lịch tự động chốt đang bật
+        schedules_by_user: Dict[int, List[Dict[str, str]]] = {}
+        for st in db.query(ClosingSetting).filter(
+            ClosingSetting.auto_close == True,  # noqa: E712
+            ClosingSetting.is_active == True,  # noqa: E712
+        ).order_by(ClosingSetting.setting_id.asc()).all():
+            schedules_by_user.setdefault(st.user_id, []).append({
+                "period_type": st.period_type,
+                "closing_time": st.closing_time.strftime("%H:%M") if st.closing_time else "",
+            })
+
+        # Giao dịch trong ngày (cùng cách phân loại với báo cáo trực tiếp, lấy số tiền ghi nhận)
+        purchase_intents = ["mua_hang", "nhap_hang"]
+        supplier_intents = ["tra_no_cung_cap", "tra_no_nha_cung_cap", "thu_no_nha_cung_cap"]
+        is_expense = and_(
+            or_(Intent.intent_name == "chi_tien", Category.category_type == "EXPENSE"),
+            or_(Intent.intent_name.is_(None), Intent.intent_name.notin_(purchase_intents + supplier_intents)),
+        )
+        start_dt = datetime.combine(day, datetime.min.time())
+        end_dt = start_dt + timedelta(days=1)
+        tx_rows = (
+            db.query(
+                Transaction.user_id,
+                func.count(Transaction.transaction_id),
+                func.coalesce(func.sum(Transaction.total_amount), 0),
+                func.coalesce(func.sum(case((Intent.intent_name == "ban_hang", Transaction.total_amount), else_=0)), 0),
+                func.coalesce(func.sum(case((Intent.intent_name.in_(purchase_intents), Transaction.total_amount), else_=0)), 0),
+                func.coalesce(func.sum(case((is_expense, Transaction.total_amount), else_=0)), 0),
+            )
+            .outerjoin(Intent, Transaction.intent_id == Intent.intent_id)
+            .outerjoin(Category, Transaction.category_id == Category.category_id)
+            .filter(Transaction.transaction_date >= start_dt, Transaction.transaction_date < end_dt)
+            .group_by(Transaction.user_id)
+            .all()
+        )
+        totals_by_user = {
+            uid: {
+                "transaction_count": int(cnt or 0),
+                "total_amount": Decimal(str(amt or 0)),
+                "total_sales": Decimal(str(sales or 0)),
+                "total_purchase": Decimal(str(purchase or 0)),
+                "total_expense": Decimal(str(expense or 0)),
+            }
+            for uid, cnt, amt, sales, purchase, expense in tx_rows
+        }
+        empty_totals = {
+            "transaction_count": 0,
+            "total_amount": Decimal("0"),
+            "total_sales": Decimal("0"),
+            "total_purchase": Decimal("0"),
+            "total_expense": Decimal("0"),
+        }
+
+        rows: List[Dict[str, Any]] = []
+        for u in users:
+            periods = periods_by_user.get(u.user_id, [])
+            closed_periods = [p for p in periods if p.status == "CLOSED"]
+            if closed_periods:
+                shown = max(closed_periods, key=lambda p: _TYPE_RANK.get(p.period_type, 0))
+                closing_status = "CLOSED"
+            elif periods:
+                # Kỳ nhỏ nhất đang mở / mở lại chứa ngày này
+                shown = min(periods, key=lambda p: _TYPE_RANK.get(p.period_type, 0))
+                closing_status = "REOPENED" if shown.status == "REOPENED" else "OPEN"
+            else:
+                shown = None
+                closing_status = "NOT_CLOSED"
+            schedules = schedules_by_user.get(u.user_id, [])
+            rows.append({
+                "user": _user_brief(u),
+                "closing_status": closing_status,
+                "closing": {
+                    "closing_id": shown.closing_id,
+                    "period_type": shown.period_type,
+                    "period_start": shown.period_start.isoformat(),
+                    "period_end": shown.period_end.isoformat(),
+                    "status": shown.status,
+                    "closed_at": _iso(shown.closed_at),
+                } if shown else None,
+                "auto_close": bool(schedules),
+                "auto_close_schedules": schedules,
+                **totals_by_user.get(u.user_id, empty_totals),
+            })
+
+        def _sum(key: str, items: List[Dict[str, Any]]):
+            return sum((r[key] for r in items), Decimal("0"))
+
+        summary = {
+            "total_users": len(rows),
+            "closed_users": sum(1 for r in rows if r["closing_status"] == "CLOSED"),
+            "not_closed_users": sum(1 for r in rows if r["closing_status"] != "CLOSED"),
+            "auto_close_users": sum(1 for r in rows if r["auto_close"]),
+            "users_with_transactions": sum(1 for r in rows if r["transaction_count"] > 0),
+            "not_closed_with_transactions": sum(
+                1 for r in rows if r["closing_status"] != "CLOSED" and r["transaction_count"] > 0
+            ),
+            "transaction_count": sum(r["transaction_count"] for r in rows),
+            "total_amount": _sum("total_amount", rows),
+            "total_sales": _sum("total_sales", rows),
+            "total_purchase": _sum("total_purchase", rows),
+            "total_expense": _sum("total_expense", rows),
+        }
+
+        filtered = rows
+        if closed is not None:
+            filtered = [r for r in filtered if (r["closing_status"] == "CLOSED") == closed]
+        if auto_close is not None:
+            filtered = [r for r in filtered if r["auto_close"] == auto_close]
+        if has_transactions is not None:
+            filtered = [r for r in filtered if (r["transaction_count"] > 0) == has_transactions]
+        # Người có giao dịch mà chưa chốt lên đầu, rồi theo số giao dịch giảm dần
+        filtered.sort(key=lambda r: (
+            r["closing_status"] == "CLOSED",
+            -r["transaction_count"],
+            r["user"]["user_id"],
+        ))
+
+        total = len(filtered)
+        start = (page - 1) * limit
+        return {
+            "date": day.isoformat(),
+            "summary": summary,
+            "items": filtered[start:start + limit],
+            "pagination": _pagination(page, limit, total),
         }
 
     # =============================================

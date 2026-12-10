@@ -76,7 +76,11 @@ class ClosingReportQueryService:
             "total_income": closing.total_income,
             "total_expense": closing.total_expense,
             "total_receivable": closing.total_receivable,
-            "total_payable": closing.total_payable
+            "total_payable": closing.total_payable,
+            # NULL ở kỳ chốt cũ (trước khi lưu 3 cột này) → email ghi "—"
+            "cogs": closing.cogs,
+            "operating_expense": closing.operating_expense,
+            "profit": closing.profit,
         }
 
         tx_count = db.query(func.count(ClosingTransaction.transaction_id)).filter(
