@@ -46,6 +46,8 @@ class AdminTransactionDetailItem(BaseModel):
     unit: str
     unit_price: float
     subtotal: float
+    # Giá nhập: phiếu mua / nhập = đơn giá; phiếu khác = giá nhập gần nhất tới lúc giao dịch
+    import_price: Optional[float] = None
     product: Optional[AdminProductBrief] = None
 
 

@@ -210,7 +210,7 @@ class AdminTransactionService:
                 detail=f"Không tìm thấy giao dịch với ID {transaction_id}"
             )
 
-        return _serialize_transaction_detail(transaction)
+        return _serialize_transaction_detail(transaction, db)
 
 # ========================================
 # Private helpers
@@ -442,13 +442,27 @@ def _serialize_transaction_list_item(tx) -> Dict:
     return data
 
 
-def _serialize_transaction_detail(tx) -> Dict:
+def _import_price(db: Optional[Session], tx, d, is_purchase: bool) -> Optional[float]:
+    """Giá nhập của món: phiếu mua / nhập thì chính là đơn giá; phiếu khác lấy giá nhập gần nhất tới lúc giao dịch."""
+    if is_purchase:
+        return float(d.unit_price) if d.unit_price is not None else None
+    if db is None or not d.product_id:
+        return None
+    from app.services.reports.fifo_cost import latest_purchase_price
+    price = latest_purchase_price(db, tx.user_id, d.product_id, tx.transaction_date)
+    return float(price) if price and price > 0 else None
+
+
+def _serialize_transaction_detail(tx, db: Optional[Session] = None) -> Dict:
     data = _tx_base(tx)
     details = []
+    intent_name = tx.intent.intent_name if tx.intent else None
+    is_purchase = intent_name in ("mua_hang", "nhap_hang")
     for d in (tx.transaction_detail or []):
         prod = d.product
         pname = d.product_name or (prod.product_name if prod else None)
         details.append({
+            "import_price": _import_price(db, tx, d, is_purchase),
             "detail_id": d.detail_id, "product_id": d.product_id,
             "product_name": pname,
             "quantity": float(d.quantity) if d.quantity is not None else 0.0,
