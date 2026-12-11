@@ -188,6 +188,10 @@ class AdminClosingDailySummary(AdminClosingDailyTotals):
 
 class AdminClosingDailyStatusResponse(BaseModel):
     date: str
+    # Kỳ đang xem: DAY / MONTH / QUARTER / YEAR chứa `date`
+    period_type: str = "DAY"
+    period_start: Optional[str] = None
+    period_end: Optional[str] = None
     summary: AdminClosingDailySummary
     items: List[AdminClosingDailyItem]
     pagination: AdminPagination

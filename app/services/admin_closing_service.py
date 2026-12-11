@@ -89,6 +89,12 @@ def _user_brief(user: Optional[User]) -> Optional[Dict[str, Any]]:
     }
 
 
+_TOTAL_KEYS = (
+    "total_sales", "total_purchase", "total_income", "total_expense", "total_receivable",
+    "total_payable", "total_inventory_value", "cogs", "operating_expense", "profit",
+)
+
+
 def _serialize_period(
     period: ClosingPeriod,
     tx_count: int = 0,
@@ -201,6 +207,20 @@ def _notify_owner(user_id: int, title: str, description: str) -> None:
         logger.warning(f"[AdminClosing] Không gửi được thông báo cho user {user_id}: {e}")
 
 
+
+def _period_range(day: date, period_type: str):
+    """Ngày đầu / cuối của ngày, tháng, quý hoặc năm chứa `day`."""
+    import calendar
+    if period_type == "MONTH":
+        return day.replace(day=1), day.replace(day=calendar.monthrange(day.year, day.month)[1])
+    if period_type == "QUARTER":
+        first_month = (day.month - 1) // 3 * 3 + 1
+        last_month = first_month + 2
+        return date(day.year, first_month, 1), date(day.year, last_month, calendar.monthrange(day.year, last_month)[1])
+    if period_type == "YEAR":
+        return date(day.year, 1, 1), date(day.year, 12, 31)
+    return day, day
+
 class AdminClosingService:
 
     # =============================================
@@ -259,9 +279,11 @@ class AdminClosingService:
         closed: Optional[bool] = None,
         auto_close: Optional[bool] = None,
         has_transactions: Optional[bool] = None,
+        period_type: str = "DAY",
     ) -> Dict[str, Any]:
         """
-        Mỗi chủ sổ (không tính tài khoản ADMIN) trong ngày `day`:
+        period_type = DAY / MONTH / QUARTER / YEAR: xem theo ngày, tháng, quý hoặc năm CHỨA `day`.
+        Mỗi chủ sổ (không tính tài khoản ADMIN) trong kỳ đó:
         - Đã chốt chưa: có kỳ CLOSED (ngày / tháng / quý / năm) chứa ngày đó, ưu tiên kỳ lớn nhất như closing_guard.
         - Có bật tự động chốt không (lịch đang bật và auto_close).
         - Số giao dịch / tổng tiền trong ngày, tạm tính từ giao dịch thật nên có cả người chưa chốt.
@@ -274,6 +296,10 @@ class AdminClosingService:
         from app.services.closing.closing_guard import _TYPE_RANK
 
         day = day or datetime.now().date()
+        period_type = (period_type or "DAY").upper()
+        if period_type not in _TYPE_RANK:
+            period_type = "DAY"
+        range_start, range_end = _period_range(day, period_type)
 
         users_q = (
             db.query(User)
@@ -290,11 +316,11 @@ class AdminClosingService:
             ))
         users = users_q.order_by(User.user_id.asc()).all()
 
-        # Kỳ chốt chứa ngày `day`
+        # Kỳ chốt phủ trọn kỳ đang xem (cùng loại hoặc lớn hơn: chốt cả năm thì tháng trong năm cũng đã chốt)
         periods_by_user: Dict[int, List[ClosingPeriod]] = {}
         for cp in db.query(ClosingPeriod).filter(
-            ClosingPeriod.period_start <= day,
-            ClosingPeriod.period_end >= day,
+            ClosingPeriod.period_start <= range_start,
+            ClosingPeriod.period_end >= range_end,
         ).all():
             periods_by_user.setdefault(cp.user_id, []).append(cp)
 
@@ -316,8 +342,8 @@ class AdminClosingService:
             or_(Intent.intent_name == "chi_tien", Category.category_type == "EXPENSE"),
             or_(Intent.intent_name.is_(None), Intent.intent_name.notin_(purchase_intents + supplier_intents)),
         )
-        start_dt = datetime.combine(day, datetime.min.time())
-        end_dt = start_dt + timedelta(days=1)
+        start_dt = datetime.combine(range_start, datetime.min.time())
+        end_dt = datetime.combine(range_end, datetime.min.time()) + timedelta(days=1)
         tx_rows = (
             db.query(
                 Transaction.user_id,
@@ -419,9 +445,74 @@ class AdminClosingService:
         start = (page - 1) * limit
         return {
             "date": day.isoformat(),
+            "period_type": period_type,
+            "period_start": range_start.isoformat(),
+            "period_end": range_end.isoformat(),
             "summary": summary,
             "items": filtered[start:start + limit],
             "pagination": _pagination(page, limit, total),
+        }
+
+    # =============================================
+    # SỐ LIỆU MỘT CHỦ SỔ TRONG NGÀY / THÁNG / QUÝ / NĂM
+    # =============================================
+    @staticmethod
+    def get_user_period_totals(db: Session, user_id: int, day: Optional[date] = None, period_type: str = "DAY") -> Dict[str, Any]:
+        """
+        Đủ các mục như email / snapshot chốt sổ (doanh thu, giá vốn, chi phí HĐ, lợi nhuận, nhập hàng,
+        thực thu / chi, công nợ). Đã có kỳ CLOSED đúng loại & đúng khoảng → trả số đã chốt;
+        chưa chốt → tính trực tiếp (tạm tính) bằng cùng hàm báo cáo dùng khi chốt sổ.
+        """
+        from app.services.report_service import ReportService
+
+        day = day or datetime.now().date()
+        period_type = (period_type or "DAY").upper()
+        if period_type not in ("DAY", "MONTH", "QUARTER", "YEAR"):
+            period_type = "DAY"
+        range_start, range_end = _period_range(day, period_type)
+
+        closed = db.query(ClosingPeriod).filter(
+            ClosingPeriod.user_id == user_id,
+            ClosingPeriod.period_type == period_type,
+            ClosingPeriod.period_start == range_start,
+            ClosingPeriod.period_end == range_end,
+            ClosingPeriod.status == "CLOSED",
+        ).first()
+        base = {
+            "user_id": user_id,
+            "period_type": period_type,
+            "period_start": range_start.isoformat(),
+            "period_end": range_end.isoformat(),
+        }
+        if closed is not None and closed.cogs is not None:
+            p = _serialize_period(closed)
+            return {**base, "source": "CLOSED", "closing_id": closed.closing_id, **{k: p[k] for k in _TOTAL_KEYS}}
+
+        params: Dict[str, Any] = {"period_type": period_type}
+        if period_type == "DAY":
+            params["date_val"] = range_start
+        else:
+            params["year"] = range_start.year
+            if period_type == "MONTH":
+                params["month"] = range_start.month
+            elif period_type == "QUARTER":
+                params["quarter"] = (range_start.month - 1) // 3 + 1
+        summary = ReportService.get_live_report(db, user_id, params)["summary"]
+        return {
+            **base,
+            "source": "LIVE",
+            "closing_id": closed.closing_id if closed is not None else None,
+            "total_sales": summary.get("total_sales") or 0,
+            "total_purchase": summary.get("total_purchase") or 0,
+            "total_income": summary.get("total_income") or 0,
+            "total_expense": summary.get("total_expense") or 0,
+            "total_receivable": summary.get("total_receivable") or 0,
+            "total_payable": summary.get("total_payable") or 0,
+            # Giống lúc chốt sổ: hệ thống chưa tính giá trị tồn kho vào snapshot
+            "total_inventory_value": 0,
+            "cogs": summary.get("cogs"),
+            "operating_expense": summary.get("operating_expense"),
+            "profit": summary.get("profit"),
         }
 
     # =============================================

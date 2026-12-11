@@ -3,7 +3,8 @@ Admin Closing Management — Router
 
 Endpoints:
   GET   /admin/closing/overview                       — Thống kê tổng quan chốt sổ toàn hệ thống
-  GET   /admin/closing/daily-status                   — Ai đã / chưa chốt sổ một ngày + tổng giao dịch trong ngày
+  GET   /admin/closing/daily-status                   — Ai đã / chưa chốt sổ một ngày / tháng / quý / năm + tổng giao dịch
+  GET   /admin/closing/daily-status/{user_id}/totals  — Số liệu đủ mục (như email chốt) của một chủ sổ trong kỳ
   GET   /admin/closing/periods                        — Danh sách kỳ chốt (cross-user, filter, sort, phân trang)
   GET   /admin/closing/periods/{id}                   — Chi tiết kỳ chốt + lịch sử email
   GET   /admin/closing/periods/{id}/transactions      — Drill-down giao dịch thuộc kỳ
@@ -82,6 +83,7 @@ def get_daily_status(
     closed: Optional[bool] = Query(None, description="true: đã chốt, false: chưa chốt"),
     auto_close: Optional[bool] = Query(None, description="Lọc theo bật tự động chốt"),
     has_transactions: Optional[bool] = Query(None, description="Lọc người có giao dịch trong ngày"),
+    period_type: str = Query("DAY", pattern="^(DAY|MONTH|QUARTER|YEAR)$", description="Xem theo ngày / tháng / quý / năm chứa `date`"),
     db: Session = Depends(get_db),
 ):
     return AdminClosingService.get_daily_status(
@@ -93,7 +95,26 @@ def get_daily_status(
         closed=closed,
         auto_close=auto_close,
         has_transactions=has_transactions,
+        period_type=period_type,
     )
+
+
+@router.get(
+    "/daily-status/{user_id}/totals",
+    summary="Số liệu một chủ sổ trong ngày / tháng / quý / năm (Admin)",
+    description=(
+        "Đủ các mục như email chốt sổ. Kỳ đã chốt (đúng loại, đúng khoảng) → số đã chốt (source=CLOSED); "
+        "chưa chốt → tạm tính trực tiếp (source=LIVE)."
+    ),
+    dependencies=[Depends(require_permission("admin_closing:read"))],
+)
+def get_user_period_totals(
+    user_id: int,
+    day: Optional[date] = Query(None, alias="date", description="YYYY-MM-DD, mặc định hôm nay"),
+    period_type: str = Query("DAY", pattern="^(DAY|MONTH|QUARTER|YEAR)$"),
+    db: Session = Depends(get_db),
+):
+    return AdminClosingService.get_user_period_totals(db, user_id=user_id, day=day, period_type=period_type)
 
 
 # =========================================================
