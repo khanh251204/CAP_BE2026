@@ -149,10 +149,17 @@ class AdminDatasetService:
         )
 
         registry = DataLakeService.load_training_registry()
-        items: List[AdminDatasetItem] = []
+        # Nạp theo lô dữ liệu kiểm tra "người dùng đã sửa" (vài truy vấn cho cả trang thay vì 1–3 truy vấn mỗi dòng;
+        # khi lọc theo phân loại có thể tới hàng nghìn dòng → trước đây 20–46 giây)
+        prefetch = AdminVoiceAiService.prefetch_correction_context(db, [r[0] for r in records])
+
+        # Lượt 1: phân loại + lọc (nhẹ). Lượt 2: chỉ dựng đủ thông tin cho các dòng của trang đang xem.
+        matched = []
         for record, user, transaction, intent_name in records:
             llm_data = AdminVoiceAiService._extract_llm_data(record.llm_output)
-            correction = AdminVoiceAiService._detect_user_correction(llm_data, transaction, db, voice_id=record.voice_id)
+            correction = AdminVoiceAiService._detect_user_correction(
+                llm_data, transaction, db, voice_id=record.voice_id, prefetch=prefetch
+            )
             train_meta = DataLakeService.get_training_meta(record.voice_id, registry=registry)
 
             if target_training and train_meta["training_status"] != target_training:
@@ -181,6 +188,15 @@ class AdminDatasetService:
                 if not matches:
                     continue
 
+            matched.append((record, user, transaction, intent_name, llm_data, train_meta, classified_type, in_feedback))
+
+        if needs_python_filter:
+            total_count = len(matched)
+            start = (page - 1) * limit
+            matched = matched[start : start + limit]
+
+        items: List[AdminDatasetItem] = []
+        for record, user, transaction, intent_name, llm_data, train_meta, classified_type, in_feedback in matched:
             storage_meta = DataLakeService.get_storage_meta(record.voice_id, record.created_at)
 
             resolved_status = record.status or ("SUCCESS" if record.transaction_id else "PROCESSING")
@@ -245,11 +261,6 @@ class AdminDatasetService:
                     created_at=record.created_at,
                 )
             )
-
-        if needs_python_filter:
-            total_count = len(items)
-            start = (page - 1) * limit
-            items = items[start : start + limit]
 
         total_pages = math.ceil(total_count / limit) if total_count > 0 else 0
 
