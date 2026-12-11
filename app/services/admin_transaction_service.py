@@ -25,7 +25,7 @@ from app.models.customer_model import Customer
 from app.models.supplier_model import Supplier
 from app.services.report_service import ReportService
 from app.services.transaction_service import resolve_intent_type, INTENT_TYPE_MAPPING
-from app.utils.region_helper import build_region_sql_condition, resolve_region_group
+from app.utils.region_helper import build_region_sql_condition, canonical_province, resolve_region_group
 
 
 class AdminTransactionService:
@@ -391,7 +391,7 @@ def _safe_user(user) -> Optional[Dict]:
         "user_id": user.user_id, "full_name": user.full_name,
         "email": user.email, "phone_number": user.phone_number,
         "business_type": user.business_type, "store_name": user.store_name,
-        "region": user.region, "region_group": resolve_region_group(user.region),
+        "region": canonical_province(user.region), "region_group": resolve_region_group(user.region),
         "role": user.role,
     }
 

@@ -24,6 +24,7 @@ from app.services.admin_voice_ai_service import AdminVoiceAiService
 from app.services.cloudinary_service import delete_voice_audio_by_url
 from app.utils.region_helper import (
     build_user_region_contact,
+    canonical_province,
     build_region_sql_condition,
     resolve_region_group,
 )
@@ -451,7 +452,7 @@ class AdminDatasetService:
         other_region_count = 0
         for reg_val, cnt in region_rows:
             cnt_int = int(cnt or 0)
-            clean_reg = reg_val.strip() if isinstance(reg_val, str) and reg_val.strip() else "Chưa rõ"
+            clean_reg = canonical_province(reg_val) or "Chưa rõ"
             region_breakdown[clean_reg] = region_breakdown.get(clean_reg, 0) + cnt_int
             grp = resolve_region_group(reg_val)
             if grp == "HUE":

@@ -2,7 +2,8 @@
 Local Fine-tuned STT Service cho VoiceCashBook.
 
 Hỗ trợ 4 chế độ tải model tự động (ưu tiên theo hiệu năng thực tế):
-1. Zipformer INT8 ONNX (`sherpa-onnx`): nếu có `zipformer_vi_voicecash_v1` (WER 2.99%, ~120ms trên CPU, 151 MB).
+1. Zipformer INT8 ONNX (`sherpa-onnx`): ưu tiên `zipformer_vi_voicecash_v3_2` (thêm dữ liệu Đà Nẵng – Quảng Nam / Huế
+   gán nhãn 2026-12-10), không có thì dùng `zipformer_vi_voicecash_v1` (WER 2.99%, ~120ms trên CPU, 151 MB).
 2. CTranslate2 (`faster-whisper`): nếu `LOCAL_STT_MODEL_PATH` chứa `model.bin`.
 3. Merged HuggingFace Whisper (`transformers`): nếu `LOCAL_STT_MODEL_PATH` chứa `config.json`.
 4. Base HuggingFace Whisper + LoRA Adapter (`transformers` + `peft`).
@@ -22,7 +23,14 @@ from app.services.audio.hallucination import is_speech_hallucination
 logger = logging.getLogger(__name__)
 
 BE_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-DEFAULT_ZIPFORMER_DIR = os.path.join(BE_ROOT, "finetune_whisper_turbo", "zipformer_vi_voicecash_v1")
+# Thứ tự ưu tiên: bản mới nhất có mặt trên máy được dùng. v3_2 (2026-12-11): người nói chưa gặp WER 26% -> ~15%,
+# Đà Nẵng – Quảng Nam 31% -> ~18% (đo trên bản v3.1 cùng cách train). Thư mục model nằm ngoài git: máy chủ chưa chép
+# v3_2 thì tự dùng v1.
+ZIPFORMER_DIR_CANDIDATES = [
+    os.path.join(BE_ROOT, "finetune_whisper_turbo", "zipformer_vi_voicecash_v3_2"),
+    os.path.join(BE_ROOT, "finetune_whisper_turbo", "zipformer_vi_voicecash_v1"),
+]
+DEFAULT_ZIPFORMER_DIR = ZIPFORMER_DIR_CANDIDATES[-1]
 DEFAULT_CT2_DIR = os.path.join(BE_ROOT, "finetune_whisper_turbo", "whisper_turbo_voicecash_v2_ct2")
 DEFAULT_MERGED_DIR = os.path.join(BE_ROOT, "finetune_whisper_turbo", "whisper_turbo_voicecash_v2_merged")
 DEFAULT_ADAPTER_DIR = os.path.join(BE_ROOT, "finetune_whisper_turbo", "whisper_turbo_voicecash_lora_v2")
@@ -211,8 +219,9 @@ class LocalWhisperService:
         if explicit_adapter and os.path.exists(os.path.join(explicit_adapter, "adapter_config.json")):
             return "adapter", explicit_adapter
 
-        if _has_zipformer_onnx(DEFAULT_ZIPFORMER_DIR):
-            return "zipformer", DEFAULT_ZIPFORMER_DIR
+        for zipformer_dir in ZIPFORMER_DIR_CANDIDATES:
+            if _has_zipformer_onnx(zipformer_dir):
+                return "zipformer", zipformer_dir
         if os.path.exists(os.path.join(DEFAULT_CT2_DIR, "model.bin")):
             return "ct2", DEFAULT_CT2_DIR
         if os.path.exists(os.path.join(DEFAULT_MERGED_DIR, "config.json")):
