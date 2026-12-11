@@ -3,10 +3,12 @@
 - POST /feedback: người dùng app gửi đánh giá (cần đăng nhập, không cần quyền riêng)
 - /admin/feedback: Admin xem thống kê, danh sách, chi tiết, đổi trạng thái / ghi chú, xóa
 """
+import asyncio
+import os
 from datetime import datetime
-from typing import Literal, Optional
+from typing import List, Literal, Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -24,6 +26,8 @@ class FeedbackCreateRequest(BaseModel):
     title: Optional[str] = Field(None, max_length=150)
     message: str = Field(..., min_length=1, max_length=5000)
     contact: Optional[str] = Field(None, max_length=150)
+    # Link hình đã tải lên qua POST /feedback/upload-image (tối đa 3)
+    image_urls: Optional[List[str]] = Field(None, max_length=svc.MAX_IMAGES)
 
 
 class FeedbackUpdateRequest(BaseModel):
@@ -32,6 +36,40 @@ class FeedbackUpdateRequest(BaseModel):
 
 
 feedback_router = APIRouter(prefix="/feedback", tags=["Feedback"])
+
+
+_ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/jpg", "image/png", "image/webp", "image/heic", "image/heif"}
+_ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}
+_MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
+
+
+@feedback_router.post("/upload-image", status_code=status.HTTP_201_CREATED)
+async def upload_feedback_image(
+    file: UploadFile = File(...),
+    user_id: int = Depends(get_current_user_id),
+):
+    """Tải 1 hình góp ý lên Cloudinary, trả link để gửi kèm POST /feedback (image_urls)."""
+    filename = file.filename or "feedback.jpg"
+    ext = os.path.splitext(filename)[1].lower()
+    ctype = (file.content_type or "").lower()
+    if ctype not in _ALLOWED_IMAGE_TYPES and ext not in _ALLOWED_IMAGE_EXTS:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Định dạng ảnh không hợp lệ. Vui lòng chọn ảnh JPG, PNG, WEBP hoặc HEIC.")
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="File ảnh trống")
+    if len(content) > _MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Kích thước ảnh tối đa 10MB")
+
+    from app.services.cloudinary_service import upload_product_image
+    try:
+        uploaded = await asyncio.to_thread(
+            upload_product_image, content, filename, f"voice_cashbook/feedback/u_{user_id}",
+        )
+    except Exception:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
+                            detail="Không tải được hình lên. Vui lòng thử lại.")
+    return {"success": True, "url": uploaded.get("secure_url") or uploaded.get("url")}
 
 
 @feedback_router.post("")

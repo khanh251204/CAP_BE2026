@@ -23,6 +23,8 @@ class Feedback(Base):
     title = Column(String(150), nullable=True)
     message = Column(Text, nullable=False)
     contact = Column(String(150), nullable=True)
+    # Hình gửi kèm: JSON text danh sách link Cloudinary (tối đa 3), NULL = không có hình
+    image_urls = Column(Text, nullable=True)
 
     status = Column(String(20), nullable=False, default="NEW", server_default="NEW", index=True)
     admin_note = Column(Text, nullable=True)

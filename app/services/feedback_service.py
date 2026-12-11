@@ -1,6 +1,7 @@
 """Đánh giá / góp ý từ app: người dùng gửi, Admin xem, đổi trạng thái, ghi chú, xóa."""
+import json
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, or_
@@ -11,6 +12,27 @@ from app.models.user_model import User
 
 CATEGORIES = ("BUG", "FEATURE", "AI_VOICE", "UX", "OTHER")
 STATUSES = ("NEW", "IN_PROGRESS", "RESOLVED", "CLOSED")
+MAX_IMAGES = 3
+
+
+def _clean_image_urls(urls: Optional[List[str]]) -> Optional[str]:
+    """Chỉ nhận link https, bỏ trùng, tối đa MAX_IMAGES → JSON text (None nếu không có hình)."""
+    out: List[str] = []
+    for u in urls or []:
+        u = (u or "").strip()
+        if u.startswith("https://") and len(u) <= 500 and u not in out:
+            out.append(u)
+    return json.dumps(out[:MAX_IMAGES]) if out else None
+
+
+def _parse_image_urls(raw: Optional[str]) -> List[str]:
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+        return [str(u) for u in data if u] if isinstance(data, list) else []
+    except (ValueError, TypeError):
+        return []
 
 
 def _clean(value: Optional[str], max_len: int) -> Optional[str]:
@@ -21,7 +43,8 @@ def _clean(value: Optional[str], max_len: int) -> Optional[str]:
 
 
 def create_feedback(db: Session, user_id: int, *, rating: int, category: str, message: str,
-                    title: Optional[str] = None, contact: Optional[str] = None) -> Feedback:
+                    title: Optional[str] = None, contact: Optional[str] = None,
+                    image_urls: Optional[List[str]] = None) -> Feedback:
     message = (message or "").strip()
     if not message:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Vui lòng nhập nội dung góp ý")
@@ -32,6 +55,7 @@ def create_feedback(db: Session, user_id: int, *, rating: int, category: str, me
         title=_clean(title, 150),
         message=message[:5000],
         contact=_clean(contact, 150),
+        image_urls=_clean_image_urls(image_urls),
         status="NEW",
     )
     db.add(row)
@@ -51,6 +75,7 @@ def serialize_feedback(row: Feedback, user: Optional[User] = None, handler: Opti
         "title": row.title,
         "message": row.message,
         "contact": row.contact,
+        "image_urls": _parse_image_urls(getattr(row, "image_urls", None)),
         "status": row.status,
         "admin_note": row.admin_note,
         "handled_by": row.handled_by,
