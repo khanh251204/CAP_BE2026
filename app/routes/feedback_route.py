@@ -4,7 +4,10 @@
 - /admin/feedback: Admin xem thống kê, danh sách, chi tiết, đổi trạng thái / ghi chú, xóa
 """
 import asyncio
+import logging
 import os
+
+logger = logging.getLogger(__name__)
 from datetime import datetime
 from typing import List, Literal, Optional
 
@@ -67,6 +70,7 @@ async def upload_feedback_image(
             upload_product_image, content, filename, f"voice_cashbook/feedback/u_{user_id}",
         )
     except Exception:
+        logger.exception("Lỗi tải hình góp ý lên Cloudinary (user_id=%s)", user_id)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
                             detail="Không tải được hình lên. Vui lòng thử lại.")
     return {"success": True, "url": uploaded.get("secure_url") or uploaded.get("url")}

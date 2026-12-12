@@ -291,6 +291,14 @@ class WebAppFiles(StaticFiles):
         if scope["type"] != "http":
             await WebSocketClose()(scope, receive, send)
             return
+        # Mọi đường dẫn /api/... chưa khớp router nào ở trên phải trả 404 JSON chuẩn
+        # (nếu để StaticFiles xử lý thì POST/PUT/DELETE sẽ bị trả nhầm 405 Method Not Allowed)
+        raw_path = (scope.get("path") or "").lstrip("/")
+        if raw_path == "api" or raw_path.startswith("api/"):
+            await JSONResponse(status_code=status.HTTP_404_NOT_FOUND, content={"detail": "Not Found"})(
+                scope, receive, send
+            )
+            return
         await super().__call__(scope, receive, send)
 
     async def get_response(self, path: str, scope):
