@@ -62,7 +62,41 @@ transaction_agent = TransactionAgent(
 # TRANSACTION - AGENT
 # ============================================================
 
-@router.post("/agent/messages", dependencies=[Depends(require_permission("voice:use"))])
+_MANUAL_CAPTURE_PERMISSIONS = (
+    "transaction:create",
+    "transaction:purchase",
+    "expense:create",
+    "debt:manage",
+    "product:create",
+    "product:update",
+    "inventory:manage",
+)
+
+
+def _ensure_capture_access(user_id: int, *, require_voice: bool = False) -> None:
+    """
+    Phân tách quyền Giọng nói (voice:use) khỏi Gõ câu / Chọn nhanh:
+    - Ghi âm giọng nói (VOICE / có voice_id) bắt buộc có `voice:use`.
+    - Gõ câu / Chọn nhanh / Xác nhận / Hủy chỉ cần `voice:use` HOẶC có ít nhất 1 quyền ghi nghiệp vụ
+      (khi xác nhận lưu, `confirm_action` vẫn kiểm tra quyền chi tiết theo INTENT_PERMISSIONS).
+    """
+    from app.services.permission_service import PermissionService
+
+    access = PermissionService.get_user_access(user_id)
+    if not access.exists:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Tài khoản không tồn tại hoặc đã hết phiên")
+    if access.is_locked:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tài khoản đã bị tạm khóa")
+    if require_voice:
+        if not access.has("voice:use"):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Bạn không có quyền sử dụng trợ lý giọng nói")
+        return
+    if access.has("voice:use") or any(access.has(code) for code in _MANUAL_CAPTURE_PERMISSIONS):
+        return
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Bạn không có quyền ghi nhận giao dịch")
+
+
+@router.post("/agent/messages")
 async def voice_transaction(
     request: AnalysisRequest,
     current_user_id: int = Depends(
@@ -70,6 +104,9 @@ async def voice_transaction(
     ),
     background_tasks: BackgroundTasks = None,
 ):
+    req_method = getattr(request, "input_method", None)
+    is_voice = bool(request.voice_id or (req_method and req_method.upper() == "VOICE"))
+    _ensure_capture_access(current_user_id, require_voice=is_voice)
 
     try:
         prev_voice_ctx = (
@@ -84,8 +121,6 @@ async def voice_transaction(
         )
         nlp_elapsed_s = time.perf_counter() - nlp_start
 
-        req_method = getattr(request, "input_method", None)
-        is_voice = bool(request.voice_id or (req_method and req_method.upper() == "VOICE"))
         input_method_val = "VOICE" if is_voice else "MANUAL"
 
         if request.voice_id:
@@ -348,11 +383,12 @@ def _compute_snapshot_diff(
     return {"ai": diff_ai, "correction": diff_corr}, ctype
 
 
-@router.post("/agent/form-drafts", dependencies=[Depends(require_permission("voice:use"))])
+@router.post("/agent/form-drafts")
 async def form_draft(
     request: FormDraftRequest,
     current_user_id: int = Depends(get_current_user_id),
 ):
+    _ensure_capture_access(current_user_id, require_voice=False)
     """
     Nhập giao dịch bằng biểu mẫu (không gọi AI): cùng định dạng kết quả với /agent/messages,
     app đưa thẳng sang màn Xác nhận rồi /agent/pending-action/confirmation.
@@ -403,13 +439,14 @@ async def form_draft(
     return result
 
 
-@router.post("/agent/pending-action/confirmation", dependencies=[Depends(require_permission("voice:use"))])
+@router.post("/agent/pending-action/confirmation")
 async def confirm_action(
     body: Optional[AgentConfirmRequest] = None,
     session_id: Optional[str] = Query(None),
     current_user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db)
 ):
+    _ensure_capture_access(current_user_id, require_voice=False)
     # Phiên chờ xác nhận luôn được lưu theo user_id của người đang đăng nhập.
     # Không dùng session_id do client gửi lên để tránh truy cập phiên của user khác.
     requested_session = (body.session_id if body and body.session_id else None) or session_id
@@ -756,12 +793,13 @@ async def confirm_action(
     return result
 
 
-@router.delete("/agent/pending-action", dependencies=[Depends(require_permission("voice:use"))])
+@router.delete("/agent/pending-action")
 async def cancel_action(
     session_id: Optional[str] = Query(None),
     current_user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db)
 ):
+    _ensure_capture_access(current_user_id, require_voice=False)
     """
     Xử lý khi người dùng KHÔNG ĐỒNG Ý hoặc BẤM HỦY giao dịch.
     Cập nhật VoiceRecord trong DB và Data Lake sang trạng thái FAILED (không thành công).

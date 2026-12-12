@@ -59,6 +59,9 @@ PERMISSIONS: List[Dict[str, str]] = [
     # VOICE / AI AGENT
     {"code": "voice:use", "module": "VOICE", "description": "Dùng trợ lý giọng nói (nhận dạng giọng nói, phân tích, xác nhận giao dịch AI)"},
 
+    # SUBSCRIPTION (gói dịch vụ AI)
+    {"code": "subscription:manage", "module": "SUBSCRIPTION", "description": "Xem và đăng ký / nâng cấp gói dịch vụ AI"},
+
     # FEEDBACK (đánh giá / góp ý từ ứng dụng)
     {"code": "feedback:create", "module": "FEEDBACK", "description": "Gửi đánh giá và góp ý từ ứng dụng"},
 
