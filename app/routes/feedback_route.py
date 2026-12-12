@@ -46,7 +46,11 @@ _ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}
 _MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
-@feedback_router.post("/upload-image", status_code=status.HTTP_201_CREATED)
+@feedback_router.post(
+    "/upload-image",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_permission("feedback:create"))],
+)
 async def upload_feedback_image(
     file: UploadFile = File(...),
     user_id: int = Depends(get_current_user_id),
@@ -76,7 +80,10 @@ async def upload_feedback_image(
     return {"success": True, "url": uploaded.get("secure_url") or uploaded.get("url")}
 
 
-@feedback_router.post("")
+@feedback_router.post(
+    "",
+    dependencies=[Depends(require_permission("feedback:create"))],
+)
 def submit_feedback(
     payload: FeedbackCreateRequest,
     db: Session = Depends(get_db),
