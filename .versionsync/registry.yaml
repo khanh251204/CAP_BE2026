@@ -1,0 +1,946 @@
+generated_at: '2026-11-23T11:54:18.990333+00:00'
+total_entries: 22
+changes:
+- change_id: CHG-BE-8CB4016D
+  project: BE
+  platform: backend
+  source_version: v2.1
+  target_version: v1.1
+  source_commits:
+  - b2e4558
+  category: feature
+  title: 'feat(ai): kiểm tồn trả trạng thái tồn & mức tối thiểu, tìm sản phẩm kèm
+    tồn kho'
+  summary: 3 file(s), 1 AST symbol change(s)
+  files:
+  - app/ai/intents/tim_san_pham/handler.py
+  - app/services/inventory_service.py
+  - app/services/stock_status.py
+  status: CONFLICT
+  strategy: semantic_port
+  strategy_reason: 'Dry-run patch conflict (error: patch failed: app/services/inventory_service.py:5
+
+    error: app/services/inventory_service.py: patch does not apply
+
+    error: app/services/); use Semantic Port.'
+  target_files:
+  - app/ai/intents/tim_san_pham/handler.py
+  - app/services/inventory_service.py
+  - app/services/stock_status.py
+  risks: []
+  notes: ''
+  updated_at: '2026-11-23T11:54:18.984911+00:00'
+- change_id: CHG-BE-31A1DBDF
+  project: BE
+  platform: backend
+  source_version: v2.1
+  target_version: v1.1
+  source_commits:
+  - c04fd6c
+  category: bug
+  title: 'fix(auth): đặt lại mật khẩu bắt buộc token hoặc OTP, chặn tài khoản đang
+    khóa'
+  summary: 6 file(s), 2 AST symbol change(s)
+  files:
+  - app/configs/jwt.py
+  - app/schemas/auth/auth_credential_schema.py
+  - app/services/auth/auth_login_service.py
+  - app/services/auth/auth_password_service.py
+  - app/services/auth/auth_registration_service.py
+  - app/services/otp_service.py
+  status: CONFLICT
+  strategy: semantic_port
+  strategy_reason: 'Dry-run patch conflict (error: patch failed: app/schemas/auth/auth_credential_schema.py:1
+
+    error: app/schemas/auth/auth_credential_schema.py: patch does not apply
+
+    er); use Semantic Port.'
+  target_files:
+  - app/configs/jwt.py
+  - app/schemas/auth/auth_credential_schema.py
+  - app/services/auth/auth_login_service.py
+  - app/services/auth/auth_password_service.py
+  - app/services/auth/auth_registration_service.py
+  - app/services/otp_service.py
+  risks:
+  - API/Schema contract change — check Web, Mobile, and Admin compatibility.
+  notes: ''
+  updated_at: '2026-11-23T11:54:18.951721+00:00'
+- change_id: CHG-BE-4624B48D
+  project: BE
+  platform: backend
+  source_version: v2.1
+  target_version: v1.1
+  source_commits:
+  - c9abcf9
+  category: api
+  title: 'feat(ai): chốt sổ bằng giọng nói, kiểm kê kho ghi ADJUSTMENT'
+  summary: 20 file(s), 15 AST symbol change(s)
+  files:
+  - CLAUDE.md
+  - STATUS.md
+  - app/ai/core/router.py
+  - app/ai/intents/chot_so/handler.py
+  - app/ai/intents/chot_so/payload.py
+  - app/ai/intents/chot_so/validator.py
+  - app/ai/intents/hang_hong/handler.py
+  - app/ai/intents/kiem_kho/handler.py
+  - app/ai/intents/kiem_kho/payload.py
+  - app/ai/intents/xuat_kho/handler.py
+  - app/ai/mcp/inventory/server.py
+  - app/ai/mcp/inventory/tool.py
+  - app/ai/mcp/report/server.py
+  - app/ai/mcp/report/tools.py
+  - app/ai/prompts/intent.py
+  - app/configs/permissions.py
+  - app/routes/groq_route.py
+  - app/services/agent_confirm_service.py
+  - app/services/inventory_service.py
+  - app/services/transaction_service.py
+  status: OPEN
+  strategy: semantic_port
+  strategy_reason: One or more files differ in path or are new in source; Semantic
+    Port recommended.
+  target_files:
+  - claude/CLAUDE.md
+  - STATUS.md
+  - app/ai/core/router.py
+  - app/ai/intents/bao_cao/handler.py
+  - app/ai/intents/kiem_kho/validator.py
+  - app/ai/intents/hang_hong/handler.py
+  - app/ai/intents/kiem_kho/handler.py
+  - app/ai/intents/kiem_kho/payload.py
+  - app/ai/intents/xuat_kho/handler.py
+  - app/ai/mcp/inventory/server.py
+  - app/ai/mcp/inventory/tool.py
+  - app/ai/mcp/report/server.py
+  - app/ai/mcp/report/tools.py
+  - app/ai/prompts/intent.py
+  - app/configs/permissions.py
+  - app/routes/groq_route.py
+  - app/services/agent_confirm_service.py
+  - app/services/inventory_service.py
+  - app/services/transaction_service.py
+  risks:
+  - API/Schema contract change — check Web, Mobile, and Admin compatibility.
+  notes: ''
+  updated_at: '2026-11-23T11:54:18.919962+00:00'
+- change_id: CHG-BE-2E236B51
+  project: BE
+  platform: backend
+  source_version: v2.1
+  target_version: v1.1
+  source_commits:
+  - c56abcf
+  category: api
+  title: 'feat(ai): OCR hóa đơn nhập hàng bằng Vintern-1B-v3.5'
+  summary: 12 file(s), 47 AST symbol change(s)
+  files:
+  - app/ai/ocr/__init__.py
+  - app/ai/ocr/diacritics.py
+  - app/ai/ocr/engine.py
+  - app/ai/ocr/preprocess.py
+  - app/ai/ocr/receipt_parser.py
+  - app/ai/ocr/service.py
+  - app/ai/ocr/text_utils.py
+  - app/configs/settings.py
+  - app/main.py
+  - app/routes/ocr_route.py
+  - app/services/agent_confirm_service.py
+  - requirements-ocr.txt
+  status: CONFLICT
+  strategy: manual_review
+  strategy_reason: Target working tree has uncommitted edits on overlapping files;
+    stopped for user confirmation.
+  target_files:
+  - app/configs/settings.py
+  - app/main.py
+  - app/services/agent_confirm_service.py
+  risks:
+  - 'Target has uncommitted edits in overlapping file(s): app/main.py'
+  - API/Schema contract change — check Web, Mobile, and Admin compatibility.
+  notes: ''
+  updated_at: '2026-11-23T11:54:18.886968+00:00'
+- change_id: CHG-BE-44B4575F
+  project: BE
+  platform: backend
+  source_version: v2.1
+  target_version: v1.1
+  source_commits:
+  - 09efb3f
+  category: bug
+  title: 'fix(ocr): nạp Vintern bằng transformers 4.44.2 cài riêng, thêm accelerate'
+  summary: 3 file(s), 11 AST symbol change(s)
+  files:
+  - app/ai/ocr/engine.py
+  - app/configs/settings.py
+  - requirements-ocr.txt
+  status: OPEN
+  strategy: semantic_port
+  strategy_reason: One or more files differ in path or are new in source; Semantic
+    Port recommended.
+  target_files:
+  - app/configs/settings.py
+  risks: []
+  notes: ''
+  updated_at: '2026-11-23T11:54:18.858166+00:00'
+- change_id: CHG-BE-20ECF27F
+  project: BE
+  platform: backend
+  source_version: v2.1
+  target_version: v1.1
+  source_commits:
+  - 729ce13
+  category: api
+  title: 'feat(ocr): quét hóa đơn chạy nền, Gemini dự phòng khi không có GPU'
+  summary: 6 file(s), 27 AST symbol change(s)
+  files:
+  - app/ai/ocr/engine.py
+  - app/ai/ocr/gemini_engine.py
+  - app/ai/ocr/jobs.py
+  - app/ai/ocr/service.py
+  - app/configs/settings.py
+  - app/routes/ocr_route.py
+  status: OPEN
+  strategy: semantic_port
+  strategy_reason: One or more files differ in path or are new in source; Semantic
+    Port recommended.
+  target_files:
+  - app/configs/settings.py
+  risks:
+  - API/Schema contract change — check Web, Mobile, and Admin compatibility.
+  notes: ''
+  updated_at: '2026-11-23T11:54:18.828203+00:00'
+- change_id: CHG-BE-FD849501
+  project: BE
+  platform: backend
+  source_version: v2.1
+  target_version: v1.1
+  source_commits:
+  - 0f6d4ec
+  category: db
+  title: 'feat(v2): BOM, multi-item, audit log, observability, Qwen 27B & unlock account
+    new password'
+  summary: 71 file(s), 58 AST symbol change(s)
+  files:
+  - .gitignore
+  - STATUS.md
+  - alembic/versions/a3b8e5d2c917_create_bill_of_material.py
+  - alembic/versions/c5d1f7a9e3b2_create_product_unit.py
+  - alembic/versions/e7a4c1b9d205_create_audit_log.py
+  - alembic/versions/f2c8d6a1b730_create_app_setting.py
+  - app/ai/core/agent.py
+  - app/ai/core/multi_item.py
+  - app/ai/evaluation/voicecash_producer_1000.csv
+  - app/ai/intents/ban_hang/handler.py
+  - app/ai/intents/ghi_no_nha_cung_cap/handler.py
+  - app/ai/intents/hang_hong/handler.py
+  - app/ai/intents/khach_ghi_no/handler.py
+  - app/ai/intents/kiem_kho/handler.py
+  - app/ai/intents/missing_info.py
+  - app/ai/intents/mua_hang/handler.py
+  - app/ai/intents/new_product_draft.py
+  - app/ai/intents/nhap_kho/handler.py
+  - app/ai/intents/them_san_pham/validator.py
+  - app/ai/intents/thu_no_khach/handler.py
+  - app/ai/intents/tra_no_nha_cung_cap/handler.py
+  - app/ai/intents/xuat_kho/handler.py
+  - app/ai/llm/groq_service.py
+  - app/ai/mcp/product/tools.py
+  - app/ai/models/base.py
+  - app/ai/models/groq_model.py
+  - app/ai/prompts/entity.py
+  - app/ai/prompts/intent.py
+  - app/ai/prompts/output.py
+  - app/ai/rag/knowledge/normalization_data.json
+  - app/ai/rag/normalization_service.py
+  - app/ai/version.py
+  - app/configs/permissions.py
+  - app/controllers/product_controller.py
+  - app/main.py
+  - app/middlewares/system_log_middleware.py
+  - app/models/__init__.py
+  - app/models/app_setting_model.py
+  - app/models/audit_log_model.py
+  - app/models/bom_model.py
+  - app/models/product_unit_model.py
+  - app/repositories/bom_repository.py
+  - app/repositories/inventory/inventory_lookup_repo.py
+  - app/repositories/inventory/inventory_stock_repo.py
+  - app/repositories/product_repository.py
+  - app/routes/admin_audit_route.py
+  - app/routes/bom_route.py
+  - app/routes/product_unit_route.py
+  - app/schemas/admin_audit_schema.py
+  - app/schemas/bom_schema.py
+  - app/schemas/product_schema.py
+  - app/services/admin_ai_monitoring_service.py
+  - app/services/admin_audit_service.py
+  - app/services/admin_setting_service.py
+  - app/services/agent_confirm_service.py
+  - app/services/app_setting_service.py
+  - app/services/audit_service.py
+  - app/services/auth/account_lock_service.py
+  - app/services/auth/auth_password_service.py
+  - app/services/bom_service.py
+  - app/services/data_retention_service.py
+  - app/services/email_service.py
+  - app/services/email_templates.py
+  - app/services/inventory_service.py
+  - app/services/new_product_service.py
+  - app/services/product_inventory_service.py
+  - app/services/product_service.py
+  - app/services/product_unit_service.py
+  - app/services/sales_policy.py
+  - app/services/transaction_service.py
+  - scripts/datalake_improve.py
+  status: CONFLICT
+  strategy: manual_review
+  strategy_reason: Target working tree has uncommitted edits on overlapping files;
+    stopped for user confirmation.
+  target_files:
+  - STATUS.md
+  - alembic/versions/a3b8e5d2c917_create_bill_of_material.py
+  - alembic/versions/c5d1f7a9e3b2_create_product_unit.py
+  - alembic/versions/e7a4c1b9d205_create_audit_log.py
+  - alembic/versions/f2c8d6a1b730_create_app_setting.py
+  - app/ai/core/agent.py
+  - app/ai/evaluation/voicecash_producer_1000.csv
+  - app/ai/intents/ban_hang/handler.py
+  - app/ai/intents/ghi_no_nha_cung_cap/handler.py
+  - app/ai/intents/hang_hong/handler.py
+  - app/ai/intents/khach_ghi_no/handler.py
+  - app/ai/intents/kiem_kho/handler.py
+  - app/ai/intents/missing_info.py
+  - app/ai/intents/mua_hang/handler.py
+  - app/ai/intents/new_product_draft.py
+  - app/ai/intents/nhap_kho/handler.py
+  - app/ai/intents/them_san_pham/validator.py
+  - app/ai/intents/thu_no_khach/handler.py
+  - app/ai/intents/tra_no_nha_cung_cap/handler.py
+  - app/ai/intents/xuat_kho/handler.py
+  - app/ai/llm/groq_service.py
+  - app/ai/mcp/product/tools.py
+  - app/ai/models/base.py
+  - app/ai/models/groq_model.py
+  - app/ai/prompts/entity.py
+  - app/ai/prompts/intent.py
+  - app/ai/prompts/output.py
+  - app/ai/rag/knowledge/normalization_data.json
+  - app/ai/rag/normalization_service.py
+  - app/ai/version.py
+  - app/configs/permissions.py
+  - app/controllers/product_controller.py
+  - app/main.py
+  - app/middlewares/system_log_middleware.py
+  - app/models/__init__.py
+  - app/models/app_setting_model.py
+  - app/models/audit_log_model.py
+  - app/models/bom_model.py
+  - app/models/product_unit_model.py
+  - app/repositories/bom_repository.py
+  - app/repositories/inventory/inventory_lookup_repo.py
+  - app/repositories/inventory/inventory_stock_repo.py
+  - app/repositories/product_repository.py
+  - app/routes/admin_audit_route.py
+  - app/routes/bom_route.py
+  - app/routes/product_unit_route.py
+  - app/schemas/admin_audit_schema.py
+  - app/schemas/bom_schema.py
+  - app/schemas/product_schema.py
+  - app/services/admin_ai_monitoring_service.py
+  - app/services/admin_audit_service.py
+  - app/services/admin_setting_service.py
+  - app/services/agent_confirm_service.py
+  - app/services/app_setting_service.py
+  - app/services/audit_service.py
+  - app/services/auth/account_lock_service.py
+  - app/services/auth/auth_password_service.py
+  - app/services/bom_service.py
+  - app/services/data_retention_service.py
+  - app/services/email_service.py
+  - app/services/email_templates.py
+  - app/services/inventory_service.py
+  - app/services/new_product_service.py
+  - app/services/product_inventory_service.py
+  - app/services/product_service.py
+  - app/services/product_unit_service.py
+  - app/services/sales_policy.py
+  - app/services/transaction_service.py
+  risks:
+  - 'Target has uncommitted edits in overlapping file(s): app/main.py, app/services/email_service.py'
+  - Database schema/migration change detected — verify Alembic/Prisma revision chain
+    and data safety.
+  - API/Schema contract change — check Web, Mobile, and Admin compatibility.
+  notes: ''
+  updated_at: '2026-11-23T11:54:18.798476+00:00'
+- change_id: CHG-BE-5F852712
+  project: BE
+  platform: backend
+  source_version: v2.1
+  target_version: v1.1
+  source_commits:
+  - b85c5db
+  category: db
+  title: u
+  summary: 11 file(s), 2 AST symbol change(s)
+  files:
+  - .gitignore
+  - app/ai/llm/groq_service.py
+  - app/ai/models/base.py
+  - app/ai/models/groq_model.py
+  - app/ai/version.py
+  - app/services/auth/account_lock_service.py
+  - app/services/auth/auth_password_service.py
+  - app/services/email_service.py
+  - app/services/email_templates.py
+  - data_lake/dataset/review/candidates.csv
+  - data_lake/dataset/review/dict_suggestions.csv
+  status: CONFLICT
+  strategy: manual_review
+  strategy_reason: Target working tree has uncommitted edits on overlapping files;
+    stopped for user confirmation.
+  target_files:
+  - app/ai/llm/groq_service.py
+  - app/ai/models/base.py
+  - app/ai/models/groq_model.py
+  - app/ai/version.py
+  - app/services/auth/account_lock_service.py
+  - app/services/auth/auth_password_service.py
+  - app/services/email_service.py
+  - app/services/email_templates.py
+  risks:
+  - 'Target has uncommitted edits in overlapping file(s): app/services/email_service.py'
+  - Database schema/migration change detected — verify Alembic/Prisma revision chain
+    and data safety.
+  notes: ''
+  updated_at: '2026-11-23T11:54:18.772365+00:00'
+- change_id: CHG-BE-2659F848
+  project: BE
+  platform: backend
+  source_version: v2.1
+  target_version: v1.1
+  source_commits:
+  - 01200a4
+  category: config
+  title: 'chore: bổ sung thư viện thiếu vào requirements, thêm requirements-dev và
+    RUN.md'
+  summary: 3 file(s), 0 AST symbol change(s)
+  files:
+  - RUN.md
+  - requirements-dev.txt
+  - requirements.txt
+  status: CONFLICT
+  strategy: semantic_port
+  strategy_reason: 'Dry-run patch conflict (error: corrupt patch at line 174); use
+    Semantic Port.'
+  target_files:
+  - RUN.md
+  - requirements-dev.txt
+  - requirements.txt
+  risks: []
+  notes: ''
+  updated_at: '2026-11-23T11:54:18.747243+00:00'
+- change_id: CHG-BE-5695C6FB
+  project: BE
+  platform: backend
+  source_version: v2.1
+  target_version: v1.1
+  source_commits:
+  - b30f02c
+  category: feature
+  title: 'docs: bổ sung hướng dẫn chạy Docker và ngrok vào RUN.md'
+  summary: 1 file(s), 0 AST symbol change(s)
+  files:
+  - RUN.md
+  status: OPEN
+  strategy: cherry_pick
+  strategy_reason: 'Exact file structure match & dry-run patch clean: Patch applies
+    cleanly on target.'
+  target_files:
+  - RUN.md
+  risks: []
+  notes: ''
+  updated_at: '2026-11-23T11:54:18.725245+00:00'
+- change_id: CHG-BE-2F5892F1
+  project: BE
+  platform: backend
+  source_version: v2.1
+  target_version: v1.1
+  source_commits:
+  - 30a5de4
+  category: config
+  title: 'chore: ghim websockets 16.1.1 và mcp>=1.9.0,<2 trong requirements'
+  summary: 1 file(s), 0 AST symbol change(s)
+  files:
+  - requirements.txt
+  status: CONFLICT
+  strategy: semantic_port
+  strategy_reason: 'Dry-run patch conflict (error: corrupt patch at line 7); use Semantic
+    Port.'
+  target_files:
+  - requirements.txt
+  risks: []
+  notes: ''
+  updated_at: '2026-11-23T11:54:18.705535+00:00'
+- change_id: CHG-BE-433B328F
+  project: BE
+  platform: backend
+  source_version: v2.1
+  target_version: v1.1
+  source_commits:
+  - d55decb
+  category: config
+  title: 'chore: bỏ qua file Graphify và ocr_benchmark trong .gitignore'
+  summary: 1 file(s), 0 AST symbol change(s)
+  files:
+  - .gitignore
+  status: OPEN
+  strategy: semantic_port
+  strategy_reason: One or more files differ in path or are new in source; Semantic
+    Port recommended.
+  target_files: []
+  risks: []
+  notes: ''
+  updated_at: '2026-11-23T11:54:18.684281+00:00'
+- change_id: CHG-BE-E716B26C
+  project: BE
+  platform: backend
+  source_version: v2.1
+  target_version: v1.1
+  source_commits:
+  - 2daf5ee
+  category: feature
+  title: u
+  summary: 4 file(s), 0 AST symbol change(s)
+  files:
+  - STATUS.md
+  - app/repositories/product_repository.py
+  - app/services/product_edit_lock.py
+  - app/services/product_service.py
+  status: CONFLICT
+  strategy: semantic_port
+  strategy_reason: 'Dry-run patch conflict (error: patch failed: app/repositories/product_repository.py:1
+
+    error: app/repositories/product_repository.py: patch does not apply
+
+    error: app); use Semantic Port.'
+  target_files:
+  - STATUS.md
+  - app/repositories/product_repository.py
+  - app/services/product_edit_lock.py
+  - app/services/product_service.py
+  risks: []
+  notes: ''
+  updated_at: '2026-11-23T11:54:18.664194+00:00'
+- change_id: CHG-BE-54E108B8
+  project: BE
+  platform: backend
+  source_version: v2.1
+  target_version: v1.1
+  source_commits:
+  - f0e1f76
+  category: feature
+  title: 'feat(ai): "giá X" không kèm đơn vị trong câu có số lượng là tổng tiền'
+  summary: 1 file(s), 0 AST symbol change(s)
+  files:
+  - app/ai/prompts/entity.py
+  status: CONFLICT
+  strategy: semantic_port
+  strategy_reason: 'Dry-run patch conflict (error: patch failed: app/ai/prompts/entity.py:7
+
+    error: app/ai/prompts/entity.py: patch does not apply); use Semantic Port.'
+  target_files:
+  - app/ai/prompts/entity.py
+  risks: []
+  notes: ''
+  updated_at: '2026-11-23T11:54:18.645638+00:00'
+- change_id: CHG-BE-A0623888
+  project: BE
+  platform: backend
+  source_version: v2.1
+  target_version: v1.1
+  source_commits:
+  - c7c068b
+  category: db
+  title: u
+  summary: 41 file(s), 6 AST symbol change(s)
+  files:
+  - STATUS.md
+  - alembic/versions/b6e2d4a8c1f0_transaction_detail_quantity_decimal.py
+  - app/ai/core/agent.py
+  - app/ai/core/form_draft.py
+  - app/ai/llm/groq_service.py
+  - app/ai/models/base.py
+  - app/ai/token_usage.py
+  - app/models/product_model.py
+  - app/models/transactionDetail_model.py
+  - app/repositories/admin_user_repository.py
+  - app/repositories/admin_voice_repository.py
+  - app/routes/admin_product_route.py
+  - app/routes/admin_transaction_route.py
+  - app/routes/groq_route.py
+  - app/routes/report_route.py
+  - app/routes/transaction_route.py
+  - app/schemas/admin_product_schema.py
+  - app/schemas/admin_transaction_schema.py
+  - app/schemas/admin_user_schema.py
+  - app/schemas/admin_voice_schema.py
+  - app/schemas/analysis_schema.py
+  - app/schemas/auth/auth_credential_schema.py
+  - app/schemas/report_schema.py
+  - app/schemas/transaction_schema.py
+  - app/services/admin_dataset_service.py
+  - app/services/admin_product_service.py
+  - app/services/admin_transaction_service.py
+  - app/services/admin_voice_service.py
+  - app/services/auth/account_lock_service.py
+  - app/services/auth/auth_password_service.py
+  - app/services/closing/closing_guard.py
+  - app/services/data_lake_service.py
+  - app/services/email_service.py
+  - app/services/email_templates.py
+  - app/services/input_safety.py
+  - app/services/product_service.py
+  - app/services/reports/fifo_cost.py
+  - app/services/reports/sales_purchase_report.py
+  - app/services/reports/transaction_report.py
+  - app/services/transaction_service.py
+  - app/utils/vn_search.py
+  status: CONFLICT
+  strategy: manual_review
+  strategy_reason: Target working tree has uncommitted edits on overlapping files;
+    stopped for user confirmation.
+  target_files:
+  - STATUS.md
+  - alembic/versions/b6e2d4a8c1f0_transaction_detail_quantity_decimal.py
+  - app/ai/core/agent.py
+  - app/ai/core/form_draft.py
+  - app/ai/llm/groq_service.py
+  - app/ai/models/base.py
+  - app/ai/token_usage.py
+  - app/models/product_model.py
+  - app/models/transactionDetail_model.py
+  - app/repositories/admin_user_repository.py
+  - app/repositories/admin_voice_repository.py
+  - app/routes/admin_product_route.py
+  - app/routes/admin_transaction_route.py
+  - app/routes/groq_route.py
+  - app/routes/report_route.py
+  - app/routes/transaction_route.py
+  - app/schemas/admin_product_schema.py
+  - app/schemas/admin_transaction_schema.py
+  - app/schemas/admin_user_schema.py
+  - app/schemas/admin_voice_schema.py
+  - app/schemas/analysis_schema.py
+  - app/schemas/auth/auth_credential_schema.py
+  - app/schemas/report_schema.py
+  - app/schemas/transaction_schema.py
+  - app/services/admin_dataset_service.py
+  - app/services/admin_product_service.py
+  - app/services/admin_transaction_service.py
+  - app/services/admin_voice_service.py
+  - app/services/auth/account_lock_service.py
+  - app/services/auth/auth_password_service.py
+  - app/services/closing/closing_guard.py
+  - app/services/data_lake_service.py
+  - app/services/email_service.py
+  - app/services/email_templates.py
+  - app/services/input_safety.py
+  - app/services/product_service.py
+  - app/services/reports/fifo_cost.py
+  - app/services/reports/sales_purchase_report.py
+  - app/services/reports/transaction_report.py
+  - app/services/transaction_service.py
+  - app/utils/vn_search.py
+  risks:
+  - 'Target has uncommitted edits in overlapping file(s): app/services/email_service.py'
+  - Database schema/migration change detected — verify Alembic/Prisma revision chain
+    and data safety.
+  - API/Schema contract change — check Web, Mobile, and Admin compatibility.
+  notes: ''
+  updated_at: '2026-11-23T11:54:18.628384+00:00'
+- change_id: CHG-BE-1A5F756F
+  project: BE
+  platform: backend
+  source_version: v2.1
+  target_version: v1.1
+  source_commits:
+  - ca47a78
+  category: feature
+  title: 'feat(ai): đồng bộ điều kiện 7 intent Cap 1 từ v1'
+  summary: 4 file(s), 2 AST symbol change(s)
+  files:
+  - app/ai/core/agent.py
+  - app/ai/intents/missing_info.py
+  - app/ai/prompts/entity.py
+  - app/services/sales_policy.py
+  status: CONFLICT
+  strategy: semantic_port
+  strategy_reason: 'Dry-run patch conflict (error: patch failed: app/ai/core/agent.py:1
+
+    error: app/ai/core/agent.py: patch does not apply
+
+    error: patch failed: app/ai/prompts/entity.py:); use Semantic Port.'
+  target_files:
+  - app/ai/core/agent.py
+  - app/ai/intents/missing_info.py
+  - app/ai/prompts/entity.py
+  - app/services/sales_policy.py
+  risks: []
+  notes: ''
+  updated_at: '2026-11-23T11:54:18.610885+00:00'
+- change_id: CHG-BE-E6FE2907
+  project: BE
+  platform: backend
+  source_version: v2.1
+  target_version: v1.1
+  source_commits:
+  - 71a46a8
+  category: db
+  title: 'feat(bom): RESELLER khai định mức và bán món giống PRODUCER'
+  summary: 5 file(s), 0 AST symbol change(s)
+  files:
+  - app/models/bom_model.py
+  - app/services/bom_service.py
+  - app/services/inventory/inventory_validation.py
+  - app/services/reports/sales_purchase_report.py
+  - app/services/sales_policy.py
+  status: PENDING
+  strategy: semantic_port
+  strategy_reason: Database migrations/models require semantic porting to avoid revision
+    chain conflicts.
+  target_files:
+  - app/models/bom_model.py
+  - app/services/bom_service.py
+  - app/services/inventory/inventory_validation.py
+  - app/services/reports/sales_purchase_report.py
+  - app/services/sales_policy.py
+  risks:
+  - Database schema/migration change detected — verify Alembic/Prisma revision chain
+    and data safety.
+  notes: ''
+  updated_at: '2026-11-23T11:54:18.592504+00:00'
+- change_id: CHG-BE-C9620146
+  project: BE
+  platform: backend
+  source_version: v2.1
+  target_version: v1.1
+  source_commits:
+  - 6b03258
+  category: feature
+  title: 'feat(ai): bán / nhập trả trước một phần thì ghi nợ phần còn lại'
+  summary: 5 file(s), 11 AST symbol change(s)
+  files:
+  - app/ai/core/agent.py
+  - app/ai/core/multi_item.py
+  - app/ai/intents/ban_hang/handler.py
+  - app/ai/intents/mua_hang/handler.py
+  - app/services/sales_policy.py
+  status: OPEN
+  strategy: semantic_port
+  strategy_reason: One or more files differ in path or are new in source; Semantic
+    Port recommended.
+  target_files:
+  - app/ai/core/agent.py
+  - app/ai/intents/ban_hang/handler.py
+  - app/ai/intents/mua_hang/handler.py
+  - app/services/sales_policy.py
+  risks: []
+  notes: ''
+  updated_at: '2026-11-23T11:54:18.575170+00:00'
+- change_id: CHG-BE-F0E845A3
+  project: BE
+  platform: backend
+  source_version: v2.1
+  target_version: v1.1
+  source_commits:
+  - 2cba162
+  category: db
+  title: 'feat(v2): thêm giá theo đơn vị quy đổi, cập nhật AI/OCR, tồn kho và .gitignore'
+  summary: 27 file(s), 36 AST symbol change(s)
+  files:
+  - .agents/skills/voicecash-agent/SKILL.md
+  - .gitignore
+  - alembic/versions/e9f3a1b2c4d5_add_product_unit_price.py
+  - app/ai/intents/ban_hang/handler.py
+  - app/ai/intents/hang_hong/handler.py
+  - app/ai/intents/kiem_kho/handler.py
+  - app/ai/intents/mua_hang/handler.py
+  - app/ai/intents/nhap_kho/handler.py
+  - app/ai/intents/xuat_kho/handler.py
+  - app/ai/llm/groq_client_pool.py
+  - app/ai/llm/groq_service.py
+  - app/ai/models/groq_model.py
+  - app/ai/ocr/diacritics.py
+  - app/ai/ocr/engine.py
+  - app/ai/ocr/gemini_engine.py
+  - app/ai/ocr/receipt_parser.py
+  - app/ai/ocr/service.py
+  - app/ai/prompts/entity.py
+  - app/ai/prompts/intent.py
+  - app/ai/rag/knowledge/normalization_data.json
+  - app/ai/version.py
+  - app/models/product_unit_model.py
+  - app/routes/product_unit_route.py
+  - app/services/auth/auth_password_service.py
+  - app/services/inventory_service.py
+  - app/services/product_unit_service.py
+  - app/services/sales_policy.py
+  status: PENDING
+  strategy: semantic_port
+  strategy_reason: Database migrations/models require semantic porting to avoid revision
+    chain conflicts.
+  target_files:
+  - agents/skills/voicecash-agent/SKILL.md
+  - alembic/versions/e9f3a1b2c4d5_add_product_unit_price.py
+  - app/ai/intents/ban_hang/handler.py
+  - app/ai/intents/hang_hong/handler.py
+  - app/ai/intents/kiem_kho/handler.py
+  - app/ai/intents/mua_hang/handler.py
+  - app/ai/intents/nhap_kho/handler.py
+  - app/ai/intents/xuat_kho/handler.py
+  - app/ai/llm/groq_client_pool.py
+  - app/ai/llm/groq_service.py
+  - app/ai/models/groq_model.py
+  - app/ai/prompts/entity.py
+  - app/ai/prompts/intent.py
+  - app/ai/rag/knowledge/normalization_data.json
+  - app/ai/version.py
+  - app/models/product_unit_model.py
+  - app/routes/product_unit_route.py
+  - app/services/auth/auth_password_service.py
+  - app/services/inventory_service.py
+  - app/services/product_unit_service.py
+  - app/services/sales_policy.py
+  risks:
+  - Database schema/migration change detected — verify Alembic/Prisma revision chain
+    and data safety.
+  - API/Schema contract change — check Web, Mobile, and Admin compatibility.
+  notes: ''
+  updated_at: '2026-11-23T11:54:18.555064+00:00'
+- change_id: CHG-BE-D0A99467
+  project: BE
+  platform: backend
+  source_version: v2.1
+  target_version: v1.1
+  source_commits:
+  - 67053d1
+  category: db
+  title: 'feat(v2): quản lý gói & quyền AI theo tài khoản, rút gọn prompt động và
+    đo token AI'
+  summary: 21 file(s), 8 AST symbol change(s)
+  files:
+  - alembic/versions/a1b2c3d4e5f6_create_user_ai_feature.py
+  - app/ai/core/agent.py
+  - app/ai/llm/groq_service.py
+  - app/ai/models/base.py
+  - app/ai/models/groq_model.py
+  - app/ai/models/ollama_model.py
+  - app/ai/prompts/builder.py
+  - app/ai/prompts/main.py
+  - app/main.py
+  - app/models/__init__.py
+  - app/models/user_ai_feature_model.py
+  - app/routes/admin_ai_feature_route.py
+  - app/routes/groq_route.py
+  - app/routes/ocr_route.py
+  - app/schemas/admin_ai_feature_schema.py
+  - app/schemas/admin_dataset_schema.py
+  - app/schemas/admin_voice_schema.py
+  - app/services/admin_dataset_service.py
+  - app/services/admin_voice_service.py
+  - app/services/ai_feature_service.py
+  - app/services/data_lake_service.py
+  status: CONFLICT
+  strategy: manual_review
+  strategy_reason: Target working tree has uncommitted edits on overlapping files;
+    stopped for user confirmation.
+  target_files:
+  - alembic/versions/a1b2c3d4e5f6_create_user_ai_feature.py
+  - app/ai/core/agent.py
+  - app/ai/llm/groq_service.py
+  - app/ai/models/base.py
+  - app/ai/models/groq_model.py
+  - app/ai/models/ollama_model.py
+  - app/ai/prompts/builder.py
+  - app/ai/prompts/main.py
+  - app/main.py
+  - app/models/__init__.py
+  - app/models/user_ai_feature_model.py
+  - app/routes/admin_ai_feature_route.py
+  - app/routes/groq_route.py
+  - app/schemas/admin_ai_feature_schema.py
+  - app/schemas/admin_dataset_schema.py
+  - app/schemas/admin_voice_schema.py
+  - app/services/admin_dataset_service.py
+  - app/services/admin_voice_service.py
+  - app/services/ai_feature_service.py
+  - app/services/data_lake_service.py
+  risks:
+  - 'Target has uncommitted edits in overlapping file(s): app/main.py, app/models/user_ai_feature_model.py,
+    app/routes/admin_ai_feature_route.py, app/schemas/admin_ai_feature_schema.py,
+    app/services/ai_feature_service.py'
+  - Database schema/migration change detected — verify Alembic/Prisma revision chain
+    and data safety.
+  - API/Schema contract change — check Web, Mobile, and Admin compatibility.
+  notes: ''
+  updated_at: '2026-11-23T11:54:18.536989+00:00'
+- change_id: CHG-BE-DA1B904C
+  project: BE
+  platform: backend
+  source_version: v2.1
+  target_version: v1.1
+  source_commits:
+  - 6e3a1fb
+  category: api
+  title: 'feat(v2.1): thêm API xem danh sách và đăng ký gói AI cho Mobile'
+  summary: 1 file(s), 4 AST symbol change(s)
+  files:
+  - app/routes/groq_route.py
+  status: CONFLICT
+  strategy: semantic_port
+  strategy_reason: 'Dry-run patch conflict (error: patch failed: app/routes/groq_route.py:24
+
+    error: app/routes/groq_route.py: patch does not apply); use Semantic Port.'
+  target_files:
+  - app/routes/groq_route.py
+  risks:
+  - API/Schema contract change — check Web, Mobile, and Admin compatibility.
+  notes: ''
+  updated_at: '2026-11-23T11:54:18.519863+00:00'
+- change_id: CHG-BE-35789100
+  project: BE
+  platform: backend
+  source_version: v2.1
+  target_version: v1.1
+  source_commits:
+  - 327da00
+  category: config
+  title: 'chore(v2.1): dọn 7 file không còn sử dụng theo rà soát Graphify'
+  summary: 7 file(s), 13 AST symbol change(s)
+  files:
+  - app/ai/intents/sua_san_pham/payload.py
+  - app/models.py
+  - app/schemas/stt.py
+  - app/services/category_service.py
+  - app/services/inventory/inventory_movement_service.py
+  - app/services/system_log_cleanup_service.py
+  - app/services/transactions/groq_parser_helper.py
+  status: CONFLICT
+  strategy: semantic_port
+  strategy_reason: 'Dry-run patch conflict (error: patch failed: app/services/category_service.py:1
+
+    error: app/services/category_service.py: patch does not apply); use Semantic Port.'
+  target_files:
+  - app/ai/intents/sua_san_pham/payload.py
+  - app/models.py
+  - app/schemas/stt.py
+  - app/services/category_service.py
+  - app/services/inventory/inventory_movement_service.py
+  - app/services/system_log_cleanup_service.py
+  - app/services/transactions/groq_parser_helper.py
+  risks:
+  - API/Schema contract change — check Web, Mobile, and Admin compatibility.
+  notes: ''
+  updated_at: '2026-11-23T11:54:18.504881+00:00'
