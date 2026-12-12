@@ -150,6 +150,7 @@ class AdminProductService:
         inv_repo = InventoryStockRepository(db)
         stock_map = inv_repo.get_latest_stocks_batch([(p.user_id, p.product_id) for p in products])
         bom_map = _load_bom_map(db, [p.product_id for p in products])
+        producible_map = _attach_producible(inv_repo, products, bom_map)
         purchase_map = _load_latest_purchase_map(db, [p.product_id for p in products])
         items = []
         for p in products:
@@ -164,6 +165,7 @@ class AdminProductService:
                     user=user_obj,
                     bom_items=bom_map.get(p.product_id, []),
                     purchase=purchase_map.get(p.product_id),
+                    producible=producible_map.get(p.product_id),
                 )
             )
 
@@ -222,6 +224,7 @@ class AdminProductService:
             user_obj = db.query(User).filter(User.user_id == product.user_id).first()
 
         bom_map = _load_bom_map(db, [product.product_id])
+        producible_map = _attach_producible(inv_repo, [product], bom_map)
         purchase_map = _load_latest_purchase_map(db, [product.product_id])
         data = _serialize_product_item(
             product,
@@ -229,6 +232,7 @@ class AdminProductService:
             user=user_obj,
             bom_items=bom_map.get(product.product_id, []),
             purchase=purchase_map.get(product.product_id),
+            producible=producible_map.get(product.product_id),
         )
         data.update({
             "total_imported": total_imported,
@@ -361,12 +365,47 @@ def _load_bom_map(db: Session, product_ids: List[int]) -> Dict[int, List[Dict]]:
     return bom_map
 
 
+def _attach_producible(inv_repo: InventoryStockRepository, products: List[Product],
+                       bom_map: Dict[int, List[Dict]]) -> Dict[int, Dict]:
+    """
+    Dự báo số phần làm được của món bán (thành phẩm có BOM) từ tồn nguyên liệu:
+    min(floor(tồn nguyên liệu / định lượng 1 phần)) — cùng cách tính với BomService.list_boms (app mobile).
+    Gắn thêm `material_stock` vào từng dòng BOM. 1 truy vấn tồn kho cho cả trang.
+    """
+    from decimal import Decimal
+
+    owner = {p.product_id: p.user_id for p in products}
+    keys = sorted({
+        (owner[fid], line["material_product_id"])
+        for fid, lines in bom_map.items() if fid in owner
+        for line in lines
+    })
+    stock_map = inv_repo.get_latest_stocks_batch(keys) if keys else {}
+
+    result: Dict[int, Dict] = {}
+    for fid, lines in bom_map.items():
+        if fid not in owner or not lines:
+            continue
+        best: Optional[int] = None
+        limiting: Optional[str] = None
+        for line in lines:
+            mat_stock = max(Decimal(str(stock_map.get((owner[fid], line["material_product_id"]), 0) or 0)), Decimal("0"))
+            line["material_stock"] = float(mat_stock)
+            qpu = Decimal(str(line["quantity_per_unit"] or 0))
+            can_make = int(mat_stock // qpu) if qpu > 0 else 0
+            if best is None or can_make < best:
+                best, limiting = can_make, line["material_name"]
+        result[fid] = {"quantity": best or 0, "limiting_material": limiting}
+    return result
+
+
 def _serialize_product_item(
     p: Product,
     stock_quantity: float = 0.0,
     user: Optional[User] = None,
     bom_items: Optional[List[Dict]] = None,
     purchase: Optional[Dict] = None,
+    producible: Optional[Dict] = None,
 ) -> Dict:
     owner_obj = user if user is not None else getattr(p, "user", None)
     owner_dict = _serialize_user(owner_obj)
@@ -400,6 +439,9 @@ def _serialize_product_item(
         "is_active": p.is_active,
         "stock_quantity": stock_quantity,
         "bom_items": bom_items or [],
+        # Món bán có BOM: số phần làm được từ tồn nguyên liệu (None = không có BOM)
+        "producible_quantity": producible["quantity"] if producible else None,
+        "limiting_material": producible["limiting_material"] if producible else None,
         "created_at": p.created_at,
         "updated_at": p.updated_at,
     }

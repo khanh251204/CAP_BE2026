@@ -39,6 +39,7 @@ class AdminProductBomItem(BaseModel):
     material_name: str = Field(..., description="Tên nguyên liệu")
     quantity_per_unit: float = Field(..., description="Định lượng cho 1 đơn vị thành phẩm")
     unit: Optional[str] = Field(None, description="Đơn vị tính nguyên liệu")
+    material_stock: Optional[float] = Field(None, description="Tồn kho hiện tại của nguyên liệu")
 
 
 class AdminProductListItem(BaseModel):
@@ -64,6 +65,8 @@ class AdminProductListItem(BaseModel):
     is_active: bool = Field(True, description="Trạng thái hoạt động (True = Active, False = Inactive)")
     stock_quantity: float = Field(0.0, description="Tồn kho thực tế hiện tại")
     bom_items: List[AdminProductBomItem] = Field(default_factory=list, description="Định lượng nguyên liệu (BOM) nếu có")
+    producible_quantity: Optional[int] = Field(None, description="Món bán có BOM: số phần làm được từ tồn nguyên liệu; None nếu không có BOM")
+    limiting_material: Optional[str] = Field(None, description="Nguyên liệu giới hạn số phần làm được")
     created_at: Optional[datetime] = Field(None, description="Thời điểm tạo")
     updated_at: Optional[datetime] = Field(None, description="Thời điểm cập nhật")
 
