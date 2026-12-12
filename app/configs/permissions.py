@@ -56,8 +56,10 @@ PERMISSIONS: List[Dict[str, str]] = [
     {"code": "closing:reopen", "module": "CLOSING", "description": "Mở lại / chốt lại kỳ đã chốt sổ"},
     {"code": "closing:settings", "module": "CLOSING", "description": "Cấu hình tự động chốt sổ"},
 
-    # VOICE / AI AGENT
-    {"code": "voice:use", "module": "VOICE", "description": "Dùng trợ lý giọng nói (nhận dạng giọng nói, phân tích, xác nhận giao dịch AI)"},
+    # VOICE / AI AGENT / GHI NHANH GIAO DỊCH
+    {"code": "voice:use", "module": "VOICE", "description": "Dùng trợ lý giọng nói (ghi âm, nhận dạng giọng nói)"},
+    {"code": "manual:use", "module": "VOICE", "description": "Gõ câu nhập tay giao dịch (AI phân tích câu chữ)"},
+    {"code": "form:use", "module": "VOICE", "description": "Nhập giao dịch bằng biểu mẫu Chọn nhanh"},
 
     # SUBSCRIPTION (gói dịch vụ AI)
     {"code": "subscription:manage", "module": "SUBSCRIPTION", "description": "Xem và đăng ký / nâng cấp gói dịch vụ AI"},
@@ -128,6 +130,8 @@ DEFAULT_ROLE_PERMISSIONS: Dict[str, List[str]] = {
         "customer:read",
         "debt:read",
         "voice:use",
+        "manual:use",
+        "form:use",
         "feedback:create",
     ],
 }

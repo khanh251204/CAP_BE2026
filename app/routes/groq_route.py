@@ -62,22 +62,20 @@ transaction_agent = TransactionAgent(
 # TRANSACTION - AGENT
 # ============================================================
 
-_MANUAL_CAPTURE_PERMISSIONS = (
-    "transaction:create",
-    "transaction:purchase",
-    "expense:create",
-    "debt:manage",
-    "product:create",
-    "product:update",
-    "inventory:manage",
-)
+_CAPTURE_MODE_PERMISSIONS = {
+    "voice": ("voice:use", "Bạn không có quyền sử dụng trợ lý giọng nói"),
+    "manual": ("manual:use", "Bạn không có quyền sử dụng chức năng Gõ câu nhập tay"),
+    "form": ("form:use", "Bạn không có quyền sử dụng chức năng Chọn nhanh"),
+}
 
 
-def _ensure_capture_access(user_id: int, *, require_voice: bool = False) -> None:
+def _ensure_capture_access(user_id: int, *, mode: str = "any") -> None:
     """
-    Phân tách quyền Giọng nói (voice:use) khỏi Gõ câu / Chọn nhanh:
-    - Ghi âm giọng nói (VOICE / có voice_id) bắt buộc có `voice:use`.
-    - Gõ câu / Chọn nhanh / Xác nhận / Hủy chỉ cần `voice:use` HOẶC có ít nhất 1 quyền ghi nghiệp vụ
+    Phân tách độc lập 3 quyền ghi giao dịch:
+    - mode="voice": yêu cầu `voice:use`
+    - mode="manual": yêu cầu `manual:use`
+    - mode="form": yêu cầu `form:use`
+    - mode="any" (xác nhận / hủy): chỉ cần có ít nhất 1 trong 3 quyền trên
       (khi xác nhận lưu, `confirm_action` vẫn kiểm tra quyền chi tiết theo INTENT_PERMISSIONS).
     """
     from app.services.permission_service import PermissionService
@@ -87,11 +85,12 @@ def _ensure_capture_access(user_id: int, *, require_voice: bool = False) -> None
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Tài khoản không tồn tại hoặc đã hết phiên")
     if access.is_locked:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tài khoản đã bị tạm khóa")
-    if require_voice:
-        if not access.has("voice:use"):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Bạn không có quyền sử dụng trợ lý giọng nói")
+    if mode in _CAPTURE_MODE_PERMISSIONS:
+        perm_code, msg = _CAPTURE_MODE_PERMISSIONS[mode]
+        if not access.has(perm_code):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=msg)
         return
-    if access.has("voice:use") or any(access.has(code) for code in _MANUAL_CAPTURE_PERMISSIONS):
+    if any(access.has(code) for code in ("voice:use", "manual:use", "form:use")):
         return
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Bạn không có quyền ghi nhận giao dịch")
 
@@ -106,7 +105,7 @@ async def voice_transaction(
 ):
     req_method = getattr(request, "input_method", None)
     is_voice = bool(request.voice_id or (req_method and req_method.upper() == "VOICE"))
-    _ensure_capture_access(current_user_id, require_voice=is_voice)
+    _ensure_capture_access(current_user_id, mode="voice" if is_voice else "manual")
 
     try:
         prev_voice_ctx = (
@@ -388,12 +387,12 @@ async def form_draft(
     request: FormDraftRequest,
     current_user_id: int = Depends(get_current_user_id),
 ):
-    _ensure_capture_access(current_user_id, require_voice=False)
     """
     Nhập giao dịch bằng biểu mẫu (không gọi AI): cùng định dạng kết quả với /agent/messages,
     app đưa thẳng sang màn Xác nhận rồi /agent/pending-action/confirmation.
     Bảo toàn voice_id & snapshot AI nếu người dùng chuyển sang biểu mẫu để sửa lệnh giọng nói vừa nói.
     """
+    _ensure_capture_access(current_user_id, mode="form")
     if request.intent not in FORM_INTENTS:
         raise HTTPException(status_code=422, detail=f"Nghiệp vụ '{request.intent}' chưa hỗ trợ nhập bằng biểu mẫu")
 
@@ -446,7 +445,7 @@ async def confirm_action(
     current_user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db)
 ):
-    _ensure_capture_access(current_user_id, require_voice=False)
+    _ensure_capture_access(current_user_id, mode="any")
     # Phiên chờ xác nhận luôn được lưu theo user_id của người đang đăng nhập.
     # Không dùng session_id do client gửi lên để tránh truy cập phiên của user khác.
     requested_session = (body.session_id if body and body.session_id else None) or session_id
@@ -799,7 +798,7 @@ async def cancel_action(
     current_user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db)
 ):
-    _ensure_capture_access(current_user_id, require_voice=False)
+    _ensure_capture_access(current_user_id, mode="any")
     """
     Xử lý khi người dùng KHÔNG ĐỒNG Ý hoặc BẤM HỦY giao dịch.
     Cập nhật VoiceRecord trong DB và Data Lake sang trạng thái FAILED (không thành công).
