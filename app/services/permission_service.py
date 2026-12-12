@@ -24,7 +24,7 @@ from app.configs.permissions import (
 
 logger = logging.getLogger(__name__)
 
-CACHE_TTL_SECONDS = 30
+CACHE_TTL_SECONDS = 5
 
 SYSTEM_ROLE_DESCRIPTIONS = {
     "ADMIN": "Quản trị viên toàn hệ thống, toàn quyền cấu hình và quản lý",
