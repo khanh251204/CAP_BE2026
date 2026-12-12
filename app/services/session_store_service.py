@@ -119,9 +119,9 @@ class SessionStoreService:
         return True
 
     @classmethod
-    def get_confirmation(cls, session_key: Union[str, int]) -> Optional[dict]:
+    def get_confirmation_with_ttl(cls, session_key: Union[str, int]) -> tuple[Optional[dict], Optional[int]]:
         """
-        Lấy thông tin chờ xác nhận. Tự động loại bỏ nếu đã quá hạn TTL.
+        Lấy thông tin chờ xác nhận kèm thời gian còn lại (giây) từ Redis / DB / memory.
         """
         norm_key = cls._normalize_key(session_key)
         now_utc = datetime.now(timezone.utc)
@@ -129,9 +129,12 @@ class SessionStoreService:
         # 1. Thử lấy từ Redis
         if _redis_available and _redis_client:
             try:
-                val = _redis_client.get(f"{cls.REDIS_PREFIX}{norm_key}")
+                redis_key = f"{cls.REDIS_PREFIX}{norm_key}"
+                val = _redis_client.get(redis_key)
                 if val:
-                    return json.loads(val)
+                    ttl = _redis_client.ttl(redis_key)
+                    remaining = int(ttl) if isinstance(ttl, int) and ttl > 0 else cls.DEFAULT_TTL_SECONDS
+                    return json.loads(val), remaining
             except Exception as e:
                 logger.warning("[SessionStore] Lỗi đọc Redis: %s. Chuyển sang fallback DB.", e)
 
@@ -146,12 +149,12 @@ class SessionStoreService:
                     rec_exp = record.expires_at
                     if rec_exp.tzinfo is None:
                         rec_exp = rec_exp.replace(tzinfo=timezone.utc)
-                    if rec_exp < now_utc:
-                        # Đã hết hạn -> xóa bỏ
+                    remaining = int((rec_exp - now_utc).total_seconds())
+                    if remaining <= 0:
                         db.delete(record)
                         db.commit()
-                        return None
-                    return json.loads(record.payload_json)
+                        return None, None
+                    return json.loads(record.payload_json), remaining
         except Exception as e:
             logger.warning("[SessionStore] Lỗi đọc DB session: %s. Chuyển sang kiểm tra memory cache.", e)
 
@@ -159,12 +162,21 @@ class SessionStoreService:
         cached = cls._memory_cache.get(norm_key)
         if cached:
             data, exp = cached
-            if exp < now_utc:
+            remaining = int((exp - now_utc).total_seconds())
+            if remaining <= 0:
                 cls._memory_cache.pop(norm_key, None)
-                return None
-            return data
+                return None, None
+            return data, remaining
 
-        return None
+        return None, None
+
+    @classmethod
+    def get_confirmation(cls, session_key: Union[str, int]) -> Optional[dict]:
+        """
+        Lấy thông tin chờ xác nhận. Tự động loại bỏ nếu đã quá hạn TTL.
+        """
+        data, _ = cls.get_confirmation_with_ttl(session_key)
+        return data
 
     @classmethod
     def update_confirmation(

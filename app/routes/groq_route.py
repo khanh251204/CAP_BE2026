@@ -107,6 +107,14 @@ async def voice_transaction(
     is_voice = bool(request.voice_id or (req_method and req_method.upper() == "VOICE"))
     _ensure_capture_access(current_user_id, mode="voice" if is_voice else "manual")
 
+    # Nếu user đang có phiên pending cũ mang voice_id khác, đánh dấu bản cũ FAILED khi bị ghi đè
+    prev_pending_before = SessionStoreService.get_confirmation(current_user_id)
+    prev_pending_voice_id = (
+        prev_pending_before.get("voice_id")
+        if isinstance(prev_pending_before, dict)
+        else None
+    )
+
     try:
         prev_voice_ctx = (
             SessionStoreService.get_confirmation(f"voice_ctx:{current_user_id}")
@@ -121,6 +129,27 @@ async def voice_transaction(
         nlp_elapsed_s = time.perf_counter() - nlp_start
 
         input_method_val = "VOICE" if is_voice else "MANUAL"
+
+        if (
+            prev_pending_voice_id
+            and prev_pending_voice_id != request.voice_id
+            and isinstance(result, dict)
+            and result.get("mcp_result", {}).get("status") == "waiting_confirmation"
+        ):
+            from app.services.voice_record_service import mark_voice_record_failed_bg
+            if background_tasks is not None:
+                background_tasks.add_task(
+                    mark_voice_record_failed_bg,
+                    int(prev_pending_voice_id),
+                    current_user_id,
+                    "Bị thay thế bởi giao dịch mới",
+                )
+            else:
+                mark_voice_record_failed_bg(
+                    int(prev_pending_voice_id),
+                    current_user_id,
+                    "Bị thay thế bởi giao dịch mới",
+                )
 
         if request.voice_id:
             # Chạy sau khi đã trả kết quả (đúng thứ tự thêm), người dùng không phải chờ ghi DB
@@ -184,6 +213,27 @@ async def voice_transaction(
                 and (mcp_res_top.get("success") is False or mcp_res_top.get("status") in ("error", "need_information"))
             )
         )
+
+        if (
+            prev_pending_voice_id
+            and prev_pending_voice_id != request.voice_id
+            and isinstance(result, dict)
+            and result.get("mcp_result", {}).get("status") == "waiting_confirmation"
+        ):
+            from app.services.voice_record_service import mark_voice_record_failed_bg
+            if background_tasks is not None:
+                background_tasks.add_task(
+                    mark_voice_record_failed_bg,
+                    int(prev_pending_voice_id),
+                    current_user_id,
+                    "Bị thay thế bởi giao dịch mới",
+                )
+            else:
+                mark_voice_record_failed_bg(
+                    int(prev_pending_voice_id),
+                    current_user_id,
+                    "Bị thay thế bởi giao dịch mới",
+                )
 
         if request.voice_id:
             SessionStoreService.save_confirmation(
@@ -436,6 +486,55 @@ async def form_draft(
     else:
         SessionStoreService.update_confirmation(current_user_id, {"voice_id": None, "input_method": "MANUAL"})
     return result
+
+
+@router.get("/agent/pending-action")
+async def get_pending_action(
+    current_user_id: int = Depends(get_current_user_id),
+):
+    """
+    Lấy phiên giao dịch đang chờ xác nhận trên Redis (TTL 10 phút) để Mobile/Web
+    khôi phục màn Xác nhận nếu người dùng lỡ tắt app / đóng tab / lưu tạm.
+    """
+    _ensure_capture_access(current_user_id, mode="any")
+    pending, expires_in = SessionStoreService.get_confirmation_with_ttl(current_user_id)
+    if not pending or not isinstance(pending, dict):
+        return {"success": True, "has_pending": False, "expires_in_seconds": 0, "data": None}
+
+    payload = pending.get("payload") if isinstance(pending.get("payload"), dict) else {}
+    voice_id = pending.get("voice_id")
+    input_method = pending.get("input_method") or ("VOICE" if voice_id else "MANUAL")
+    transcript = (
+        pending.get("text")
+        or pending.get("raw_text")
+        or payload.get("raw_text")
+        or payload.get("input_text")
+        or ""
+    )
+    mcp_result = {
+        "status": "waiting_confirmation",
+        "success": True,
+        "intent": pending.get("intent"),
+        "payload": payload,
+        "message": pending.get("message") or "",
+        "session_id": str(current_user_id),
+        "voice_id": voice_id,
+        "input_method": input_method,
+    }
+    return {
+        "success": True,
+        "has_pending": True,
+        "expires_in_seconds": expires_in or 0,
+        "data": {
+            "session_id": str(current_user_id),
+            "voice_id": voice_id,
+            "input_method": input_method,
+            "intent": pending.get("intent"),
+            "text": transcript,
+            "mcp_result": mcp_result,
+            "payload": payload,
+        },
+    }
 
 
 @router.post("/agent/pending-action/confirmation")

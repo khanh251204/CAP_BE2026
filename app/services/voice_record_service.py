@@ -203,3 +203,94 @@ def set_voice_record_audio_path(voice_id: int, audio_url: str) -> None:
         if record:
             record.audio_path = audio_url
             db.commit()
+
+
+def mark_voice_record_failed_bg(voice_id: int, user_id: int, reason: str) -> None:
+    """Đánh dấu một VoiceRecord còn PROCESSING sang FAILED (dùng trong background task)."""
+    from app.configs.database import SessionLocal
+
+    try:
+        with SessionLocal() as db:
+            record = (
+                db.query(VoiceRecord)
+                .filter(
+                    VoiceRecord.voice_id == voice_id,
+                    VoiceRecord.user_id == user_id,
+                    VoiceRecord.status == "PROCESSING",
+                )
+                .first()
+            )
+            if record:
+                record.status = "FAILED"
+                record.error_message = reason
+                db.commit()
+    except Exception as ex:
+        logger.warning(f"Lỗi cập nhật VoiceRecord {voice_id} sang FAILED: {ex}")
+
+
+def expire_stale_processing_records(ttl_seconds: int = 600) -> int:
+    """
+    Chuyển các Voice_Record kẹt ở PROCESSING quá TTL (mặc định 10 phút — khớp TTL Redis)
+    sang FAILED để Admin không hiện cảnh báo phiên chờ ảo.
+    """
+    from datetime import datetime, timedelta
+    from app.configs.database import SessionLocal
+
+    cutoff = datetime.now() - timedelta(seconds=ttl_seconds)
+    with SessionLocal() as db:
+        rows = (
+            db.query(VoiceRecord)
+            .filter(
+                VoiceRecord.status == "PROCESSING",
+                VoiceRecord.created_at < cutoff,
+            )
+            .all()
+        )
+        if not rows:
+            return 0
+        for rec in rows:
+            rec.status = "FAILED"
+            if not rec.error_message:
+                rec.error_message = "Quá hạn 10 phút không xác nhận"
+        db.commit()
+        return len(rows)
+
+
+class PendingVoiceCleanupScheduler:
+    """Chạy nền định kỳ (mỗi 5 phút) tự đóng các Voice_Record kẹt PROCESSING quá 10 phút."""
+
+    _is_running = False
+    _task = None
+    _interval_seconds = 300
+
+    @classmethod
+    def start(cls):
+        import asyncio
+
+        if cls._is_running:
+            return
+        cls._is_running = True
+        cls._task = asyncio.create_task(cls._loop())
+        logger.info("[PendingVoiceCleanupScheduler] Started (interval=%ss).", cls._interval_seconds)
+
+    @classmethod
+    def stop(cls):
+        cls._is_running = False
+        if cls._task:
+            cls._task.cancel()
+
+    @classmethod
+    async def _loop(cls):
+        import asyncio
+
+        await asyncio.sleep(20)
+        while cls._is_running:
+            try:
+                expired = await asyncio.to_thread(expire_stale_processing_records, 600)
+                if expired > 0:
+                    logger.info("[PendingVoiceCleanup] Đã đóng %s phiên PROCESSING quá hạn 10 phút.", expired)
+            except asyncio.CancelledError:
+                break
+            except Exception as ex:
+                logger.warning("[PendingVoiceCleanupScheduler] Lỗi dọn phiên quá hạn: %s", ex)
+            await asyncio.sleep(cls._interval_seconds)

@@ -23,6 +23,7 @@ from app.services.token_cleanup_service import TokenCleanupScheduler
 from app.services.data_retention_service import DataRetentionScheduler
 from app.services.inactivity_reminder_service import InactivityReminderScheduler
 from app.services.ai_subscription_email_service import AiSubscriptionReminderScheduler
+from app.services.voice_record_service import PendingVoiceCleanupScheduler
 
 # Core routers
 from app.api.stt import router as stt_router
@@ -122,6 +123,12 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.error(f"[AiSubscriptionReminderScheduler] Start error: {e}")
 
+    # 7b. Tự đóng các Voice_Record kẹt PROCESSING quá 10 phút (khớp TTL Redis)
+    try:
+        PendingVoiceCleanupScheduler.start()
+    except Exception as e:
+        logger.error(f"[PendingVoiceCleanupScheduler] Start error: {e}")
+
     # 8. Nạp sẵn model STT để câu nói đầu tiên không phải chờ
     try:
         from app.services.local_whisper_service import local_whisper_service
@@ -153,6 +160,11 @@ async def lifespan(app: FastAPI):
 
     try:
         AiSubscriptionReminderScheduler.stop()
+    except Exception:
+        pass
+
+    try:
+        PendingVoiceCleanupScheduler.stop()
     except Exception:
         pass
 
