@@ -12,6 +12,7 @@ from app.services.fcm_service import FCMService
 from app.schemas.admin_user_schema import (
     AdminUserPagination,
     AdminUserListItem,
+    AdminUserSummaryResponse,
     AdminUserListResponse,
     AdminUserDetailResponse,
     AdminUserStatusUpdateRequest,
@@ -100,6 +101,11 @@ class AdminUserService:
             lock_until=user.lock_until,
             created_at=user.created_at
         )
+
+    @staticmethod
+    def get_user_summary(db: Session) -> AdminUserSummaryResponse:
+        counts = AdminUserRepository.get_status_summary(db)
+        return AdminUserSummaryResponse(**counts)
 
     @classmethod
     def list_users(

@@ -42,6 +42,13 @@ class AdminUserListItem(BaseModel):
         return _as_utc(value)
 
 
+class AdminUserSummaryResponse(BaseModel):
+    total: int = Field(0, description="Tổng số tài khoản trong hệ thống")
+    active: int = Field(0, description="Số tài khoản đang hoạt động")
+    locked: int = Field(0, description="Số tài khoản đang bị khóa")
+    unverified: int = Field(0, description="Số tài khoản chưa xác thực email")
+
+
 class AdminUserListResponse(BaseModel):
     items: List[AdminUserListItem] = Field(..., description="Danh sách người dùng")
     pagination: AdminUserPagination = Field(..., description="Thông tin phân trang")

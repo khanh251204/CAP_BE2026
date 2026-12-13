@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional, List, Tuple
 from sqlalchemy.orm import Session
-from sqlalchemy import or_, and_, func, cast, String
+from sqlalchemy import or_, and_, func, cast, case, String
 
 from app.models.user_model import User
 from app.utils.vn_search import vn_ilike
@@ -156,3 +156,32 @@ class AdminUserRepository:
         user.failed_attempts = 0
         db.flush()
         return user
+
+    @staticmethod
+    def get_status_summary(db: Session) -> dict:
+        """
+        Đếm tổng số user và từng trạng thái (ACTIVE, LOCKED, UNVERIFIED) trong đúng 1 câu SQL.
+        """
+        now = datetime.utcnow()
+        is_locked = and_(User.lock_until.isnot(None), User.lock_until > now)
+        is_not_locked = or_(User.lock_until.is_(None), User.lock_until <= now)
+
+        row = db.query(
+            func.count(User.user_id).label("total"),
+            func.coalesce(func.sum(case((is_locked, 1), else_=0)), 0).label("locked"),
+            func.coalesce(
+                func.sum(case((and_(User.is_verified.is_(True), is_not_locked), 1), else_=0)),
+                0,
+            ).label("active"),
+            func.coalesce(
+                func.sum(case((and_(User.is_verified.is_(False), is_not_locked), 1), else_=0)),
+                0,
+            ).label("unverified"),
+        ).one()
+
+        return {
+            "total": int(row.total or 0),
+            "active": int(row.active or 0),
+            "locked": int(row.locked or 0),
+            "unverified": int(row.unverified or 0),
+        }

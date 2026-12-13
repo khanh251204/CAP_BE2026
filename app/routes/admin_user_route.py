@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.configs.database import get_db
 from app.configs.jwt import authenticate_user, require_permission, require_admin_area
 from app.schemas.admin_user_schema import (
+    AdminUserSummaryResponse,
     AdminUserListResponse,
     AdminUserDetailResponse,
     AdminUserStatusUpdateRequest,
@@ -52,6 +53,17 @@ def list_users(
         from_date=from_date,
         to_date=to_date
     )
+
+
+@router.get(
+    "/summary",
+    response_model=AdminUserSummaryResponse,
+    summary="Thống kê số lượng người dùng theo trạng thái",
+    description="Trả về tổng số tài khoản và phân bổ theo trạng thái (ACTIVE, LOCKED, UNVERIFIED) trong 1 truy vấn duy nhất.",
+    dependencies=[Depends(require_permission("admin_user:read"))],
+)
+def get_user_summary(db: Session = Depends(get_db)):
+    return AdminUserService.get_user_summary(db=db)
 
 
 @router.get(
