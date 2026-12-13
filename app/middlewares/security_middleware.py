@@ -158,9 +158,12 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         h = response.headers
         h.setdefault("X-Content-Type-Options", "nosniff")
         h.setdefault("X-Frame-Options", "DENY")
-        h.setdefault("Referrer-Policy", "no-referrer")
+        # API giữ chặt. Bản web (ngoài /api) phải gửi origin và cho popup trả kết quả về,
+        # nếu không nút "Tiếp tục với Google" báo "The given origin is not allowed".
+        is_api = request.url.path.startswith("/api/")
+        h.setdefault("Referrer-Policy", "no-referrer" if is_api else "strict-origin-when-cross-origin")
         h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
-        h.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+        h.setdefault("Cross-Origin-Opener-Policy", "same-origin" if is_api else "same-origin-allow-popups")
         if "application/json" in h.get("content-type", ""):
             h.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
         if request.url.path.startswith(AUTH_PREFIX) or request.url.path.startswith("/api/v1/users/me"):
