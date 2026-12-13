@@ -2,9 +2,9 @@
 Middleware bảo mật cho Backend v1.2:
 
 1. RateLimitMiddleware  — giới hạn tần suất gọi API theo IP (cửa sổ trượt, trong bộ nhớ):
-     - auth  : POST /api/v1/auth/* (đăng nhập, đăng ký, OTP, quên mật khẩu, Google) — chống dò mật khẩu / spam OTP
-     - password: PUT /api/v1/users/me/password — chống dò mật khẩu hiện tại (không khóa tài khoản)
-     - ai    : /api/v1/speech/transcriptions, /api/v1/agent/messages — chống lạm dụng chi phí Groq
+     - auth  : POST /api/v1.2/auth/* (đăng nhập, đăng ký, OTP, quên mật khẩu, Google) — chống dò mật khẩu / spam OTP
+     - password: PUT /api/v1.2/users/me/password — chống dò mật khẩu hiện tại (không khóa tài khoản)
+     - ai    : /api/v1.2/speech/transcriptions, /api/v1.2/agent/messages — chống lạm dụng chi phí Groq
      - default: mọi API còn lại
    Cấu hình: RATE_LIMIT_ENABLED, RATE_LIMIT_AUTH, RATE_LIMIT_PASSWORD, RATE_LIMIT_AI, RATE_LIMIT_DEFAULT (dạng "số_request/số_giây").
    Lưu ý: bộ đếm nằm trong từng worker (uvicorn --workers N).
@@ -24,12 +24,12 @@ from starlette.responses import JSONResponse, Response
 
 EXEMPT_PATHS = (
     "/health", "/ready", "/live", "/docs", "/openapi.json", "/redoc", "/static",
-    "/api/v1/ws/", "/api/v1/reports/ws/", "/api/v1/admin/realtime/",
+    "/api/v1.2/ws/", "/api/v1.2/reports/ws/", "/api/v1.2/admin/realtime/",
 )
-AI_PATHS = ("/api/v1/speech/transcriptions", "/api/v1/agent/messages")
-AUTH_PREFIX = "/api/v1/auth/"
-CHANGE_PASSWORD_PATH = "/api/v1/users/me/password"
-AUTH_EXEMPT = ("/api/v1/auth/refresh", "/api/v1/auth/logout")
+AI_PATHS = ("/api/v1.2/speech/transcriptions", "/api/v1.2/agent/messages")
+AUTH_PREFIX = "/api/v1.2/auth/"
+CHANGE_PASSWORD_PATH = "/api/v1.2/users/me/password"
+AUTH_EXEMPT = ("/api/v1.2/auth/refresh", "/api/v1.2/auth/logout")
 
 
 def _flag(name: str, default: bool) -> bool:
@@ -160,7 +160,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         h.setdefault("Cross-Origin-Opener-Policy", "same-origin")
         if "application/json" in h.get("content-type", ""):
             h.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
-        if request.url.path.startswith(AUTH_PREFIX) or request.url.path.startswith("/api/v1/users/me"):
+        if request.url.path.startswith(AUTH_PREFIX) or request.url.path.startswith("/api/v1.2/users/me"):
             h["Cache-Control"] = "no-store"
             h.setdefault("Pragma", "no-cache")
         if self.hsts_max_age > 0 and _is_https(request):

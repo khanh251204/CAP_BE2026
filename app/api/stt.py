@@ -130,7 +130,7 @@ async def _run_stt_pipeline(
                 detail={"service": service_name, "code": "NO_SPEECH"},
                 user_id=user_id,
                 status_code=200,
-                api_path="/api/v1/speech/transcriptions"
+                api_path="/api/v1.2/speech/transcriptions"
             )
             return JSONResponse(
                 status_code=status.HTTP_200_OK,
@@ -142,7 +142,7 @@ async def _run_stt_pipeline(
             )
 
         # Không gọi LLM phân tích ở bước STT để tránh Double LLM Call
-        # (việc phân tích Intent/Entity được thực hiện 1 lần duy nhất tại /api/v1/agent/messages).
+        # (việc phân tích Intent/Entity được thực hiện 1 lần duy nhất tại /api/v1.2/agent/messages).
         llm_output: Optional[dict] = None
         extracted_intent: Optional[str] = None
         audio_url: Optional[str] = None
@@ -204,7 +204,7 @@ async def _run_stt_pipeline(
             detail={"service": service_name, "code": "NO_SPEECH"},
             user_id=user_id,
             status_code=200,
-            api_path="/api/v1/speech/transcriptions"
+            api_path="/api/v1.2/speech/transcriptions"
         )
         return JSONResponse(
             status_code=status.HTTP_200_OK,
@@ -224,7 +224,7 @@ async def _run_stt_pipeline(
             detail={"service": service_name, "code": "AUDIO_TOO_SHORT"},
             user_id=user_id,
             status_code=400,
-            api_path="/api/v1/speech/transcriptions"
+            api_path="/api/v1.2/speech/transcriptions"
         )
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -244,7 +244,7 @@ async def _run_stt_pipeline(
             detail={"service": service_name, "code": "AUDIO_INVALID", "error": e.message},
             user_id=user_id,
             status_code=400,
-            api_path="/api/v1/speech/transcriptions"
+            api_path="/api/v1.2/speech/transcriptions"
         )
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -264,7 +264,7 @@ async def _run_stt_pipeline(
             detail={"service": service_name, "code": "SPEAKER_NOT_VERIFIED"},
             user_id=user_id,
             status_code=403,
-            api_path="/api/v1/speech/transcriptions"
+            api_path="/api/v1.2/speech/transcriptions"
         )
         return JSONResponse(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -284,7 +284,7 @@ async def _run_stt_pipeline(
             detail={"service": service_name, "error": str(e)},
             user_id=user_id,
             status_code=500,
-            api_path="/api/v1/speech/transcriptions"
+            api_path="/api/v1.2/speech/transcriptions"
         )
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

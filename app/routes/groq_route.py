@@ -197,7 +197,7 @@ async def voice_transaction(
                         },
                         user_id=current_user_id,
                         status_code=200,
-                        api_path="/api/v1/agent/messages",
+                        api_path="/api/v1.2/agent/messages",
                         duration_ms=float(lat_ms) if lat_ms is not None else None,
                     )
                 except Exception as ex:

@@ -1,7 +1,7 @@
 """
 Cài đặt ghi system log THEO CHỨC NĂNG (bảng system_logs).
 
-Hiện chỉ ghi log cho API mobile; API admin (/api/v1/admin/...) tạm thời KHÔNG ghi (mức OFF), chia theo từng
+Hiện chỉ ghi log cho API mobile; API admin (/api/v1.2/admin/...) tạm thời KHÔNG ghi (mức OFF), chia theo từng
 chức năng admin (admin_user, admin_transaction, admin_rbac...) để bật riêng khi cần.
 Mỗi chức năng có một mức:
 - ALL     : ghi mọi request (thành công, lỗi người dùng 4xx, lỗi hệ thống 5xx)
@@ -27,7 +27,7 @@ from typing import Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
-API_PREFIX = "/api/v1"
+API_PREFIX = "/api/v1.2"
 
 LEVELS = ("ALL", "WARNING", "ERROR", "OFF")
 # Mức tối thiểu của bản ghi (INFO / WARNING / ERROR) để được ghi, theo từng mức cài đặt
@@ -37,7 +37,7 @@ _RECORD_RANK = {"INFO": 0, "DEBUG": 0, "WARNING": 1, "ERROR": 2, "CRITICAL": 2}
 # Nhóm hiển thị trên trang admin
 GROUPS: Dict[str, str] = {"mobile": "Ứng dụng mobile", "admin": "Quản trị (admin)"}
 
-# (mã chức năng, tên hiển thị, nhóm, các tiền tố đường dẫn sau /api/v1). Tiền tố dài / cụ thể đặt trước:
+# (mã chức năng, tên hiển thị, nhóm, các tiền tố đường dẫn sau /api/v1.2). Tiền tố dài / cụ thể đặt trước:
 # các chức năng admin chi tiết đứng trước "admin" (bắt mọi /admin còn lại), "/users/me/devices" trước "/users/me".
 FEATURES: List[Tuple[str, str, str, Tuple[str, ...]]] = [
     # --- Quản trị: tạm thời không ghi (OFF), bật riêng từng chức năng khi cần

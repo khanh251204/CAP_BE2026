@@ -52,7 +52,7 @@ def set_refresh_cookie(
             * 60
             * 60
         ),
-        path="/api/v1"
+        path="/api/v1.2"
     )
 
 
@@ -75,7 +75,7 @@ def delete_refresh_cookie(
 ):
     response.delete_cookie(
         key=JWT_COOKIE_NAME,
-        path="/api/v1",
+        path="/api/v1.2",
         httponly=JWT_COOKIE_HTTPONLY,
         secure=JWT_COOKIE_SECURE,
         samesite=JWT_COOKIE_SAMESITE

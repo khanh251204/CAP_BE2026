@@ -254,11 +254,11 @@ ADMIN_ROUTERS = [
 
 
 for router in CORE_ROUTERS:
-    app.include_router(router, prefix="/api/v1")
+    app.include_router(router, prefix="/api/v1.2")
 
 
 for router in ADMIN_ROUTERS:
-    app.include_router(router, prefix="/api/v1")
+    app.include_router(router, prefix="/api/v1.2")
 
 
 # =====================================================
@@ -287,7 +287,7 @@ def health_check():
 
 # =====================================================
 # ROOT / WEB
-# Đặt WEB_DIST_DIR thì "/" là bản web của app mobile, cùng địa chỉ với API (/api/v1).
+# Đặt WEB_DIST_DIR thì "/" là bản web của app mobile, cùng địa chỉ với API (/api/v1.2).
 # Mount đặt sau cùng nên mọi route API ở trên vẫn được khớp trước.
 # =====================================================
 

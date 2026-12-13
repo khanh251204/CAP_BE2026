@@ -177,7 +177,7 @@ def resolve_log_step(api_path: str = None, current_step: str = None) -> str:
         return current_step
 
     path = (api_path or "").lower()
-    # 1. STT: API POST /api/v1/speech/transcriptions
+    # 1. STT: API POST /api/v1.2/speech/transcriptions
     if "/speech/transcriptions" in path:
         return "STT"
 

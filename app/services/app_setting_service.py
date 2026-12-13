@@ -45,7 +45,7 @@ DEFAULTS: Dict[str, Any] = {
         "error_retention_days": 90,
         # Nhóm API nào được ghi log (mã nhóm theo app/configs/system_log_settings.FEATURES); tắt = không ghi request của nhóm đó
         "api_enabled": {code: True for code, _, _, _ in SYSTEM_LOG_API_FEATURES},
-        # Đường dẫn API không ghi log (khớp đúng hoặc mọi đường dẫn con), vd "/api/v1/reports" hoặc "/reports"
+        # Đường dẫn API không ghi log (khớp đúng hoặc mọi đường dẫn con), vd "/api/v1.2/reports" hoặc "/reports"
         "excluded_paths": [],
     },
 }
@@ -77,7 +77,7 @@ def _clean_paths(value: Any) -> List[str]:
 
 
 def is_path_excluded(path: str, excluded: List[str]) -> bool:
-    """Đường dẫn request có nằm trong danh sách bỏ qua không (nhập có hoặc không có tiền tố /api/v1 đều được)."""
+    """Đường dẫn request có nằm trong danh sách bỏ qua không (nhập có hoặc không có tiền tố /api/v1.2 đều được)."""
     p = (path or "").rstrip("/")
     short = p[len(API_PREFIX):] if p.startswith(API_PREFIX) else p
     for pre in excluded:
