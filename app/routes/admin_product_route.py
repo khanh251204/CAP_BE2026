@@ -60,6 +60,11 @@ def list_products(
         None,
         description="Lọc theo trạng thái kinh doanh (true = Hoạt động, false = Ngừng kinh doanh)"
     ),
+    stock_status: Optional[str] = Query(
+        None,
+        pattern="^(in_stock|out_of_stock)$",
+        description="Lọc theo tồn kho: in_stock (còn hàng), out_of_stock (hết hàng)"
+    ),
     sort_by: Optional[str] = Query(
         "created_at",
         description="Sắp xếp theo: created_at, product_name, unit_price, product_id, owner_name, user_name, store_name"
@@ -77,6 +82,7 @@ def list_products(
         search=search,
         product_type=product_type,
         is_active=is_active,
+        stock_status=stock_status,
         user_id=user_id,
         sort_by=sort_by or "created_at",
         sort_order=sort_order or "desc",

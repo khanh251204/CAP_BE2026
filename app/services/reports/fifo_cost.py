@@ -50,6 +50,80 @@ class _PriceHistory:
         return self.points[idx][1] if idx >= 0 else self.points[0][1]
 
 
+def load_fifo_rows(db: Session, user_ids: List[int], product_ids: Iterable[int], untracked_user_ids=()) -> Dict[int, Dict]:
+    """
+    Nạp dữ liệu FIFO của nhiều cửa hàng bằng số truy vấn cố định, gom theo user_id.
+    untracked_user_ids: cửa hàng mô hình SERVICE, cần thêm các dòng bán để xuất ảo.
+    """
+    product_ids = [p for p in set(product_ids) if p]
+    data: Dict[int, Dict] = {
+        uid: {"purchases": [], "sale_tx_ids": set(), "ledger": [], "sales": []} for uid in user_ids
+    }
+    if not product_ids or not data:
+        return data
+    ids = list(data)
+
+    def detail_totals(intents, users):
+        """Số lượng và thành tiền của từng (giao dịch, sản phẩm)."""
+        return (
+            db.query(
+                Transaction.user_id,
+                TransactionDetail.transaction_id,
+                TransactionDetail.product_id,
+                Transaction.transaction_date,
+                func.sum(TransactionDetail.subtotal),
+                func.sum(TransactionDetail.quantity),
+            )
+            .join(Transaction, TransactionDetail.transaction_id == Transaction.transaction_id)
+            .join(Intent, Transaction.intent_id == Intent.intent_id)
+            .filter(
+                Transaction.user_id.in_(users),
+                Intent.intent_name.in_(intents),
+                TransactionDetail.product_id.in_(product_ids),
+            )
+            .group_by(
+                Transaction.user_id,
+                TransactionDetail.transaction_id,
+                TransactionDetail.product_id,
+                Transaction.transaction_date,
+            )
+            .all()
+        )
+
+    for uid, *row in detail_totals(PURCHASE_INTENTS, ids):
+        data[uid]["purchases"].append(row)
+
+    # Giao dịch bán (để biết OUT nào là bán hàng)
+    for uid, tx_id in (
+        db.query(Transaction.user_id, Transaction.transaction_id)
+        .join(Intent, Transaction.intent_id == Intent.intent_id)
+        .filter(Transaction.user_id.in_(ids), Intent.intent_name.in_(SALE_INTENTS))
+        .all()
+    ):
+        data[uid]["sale_tx_ids"].add(tx_id)
+
+    for row in (
+        db.query(InventoryTransaction)
+        .filter(
+            InventoryTransaction.user_id.in_(ids),
+            InventoryTransaction.product_id.in_(product_ids),
+        )
+        .order_by(
+            InventoryTransaction.product_id,
+            InventoryTransaction.created_at,
+            InventoryTransaction.inventory_transaction_id,
+        )
+        .all()
+    ):
+        data[row.user_id]["ledger"].append(row)
+
+    untracked = [uid for uid in untracked_user_ids if uid in data]
+    if untracked:
+        for uid, *row in detail_totals(SALE_INTENTS, untracked):
+            data[uid]["sales"].append(row)
+    return data
+
+
 def fifo_sale_costs(
     db: Session, user_id: int, product_ids: Iterable[int], untracked_sales: bool = False
 ) -> Dict[Tuple[int, int], Tuple[Decimal, Decimal]]:
@@ -63,59 +137,32 @@ def fifo_sale_costs(
     product_ids = [p for p in set(product_ids) if p]
     if not product_ids:
         return {}
+    data = load_fifo_rows(db, [user_id], product_ids, [user_id] if untracked_sales else [])
+    return compute_fifo(data[user_id], product_ids, untracked_sales)
+
+
+def compute_fifo(
+    data: Dict, product_ids: Iterable[int], untracked_sales: bool = False
+) -> Dict[Tuple[int, int], Tuple[Decimal, Decimal]]:
+    """Phép tính FIFO trên dữ liệu đã nạp của một cửa hàng (xem `load_fifo_rows`)."""
+    wanted = {p for p in product_ids if p}
+    if not wanted:
+        return {}
 
     # Giá nhập của từng giao dịch mua: (transaction_id, product_id) -> đơn giá bình quân trong giao dịch
-    purchase_rows = (
-        db.query(
-            TransactionDetail.transaction_id,
-            TransactionDetail.product_id,
-            Transaction.transaction_date,
-            func.sum(TransactionDetail.subtotal),
-            func.sum(TransactionDetail.quantity),
-        )
-        .join(Transaction, TransactionDetail.transaction_id == Transaction.transaction_id)
-        .join(Intent, Transaction.intent_id == Intent.intent_id)
-        .filter(
-            Transaction.user_id == user_id,
-            Intent.intent_name.in_(PURCHASE_INTENTS),
-            TransactionDetail.product_id.in_(product_ids),
-        )
-        .group_by(TransactionDetail.transaction_id, TransactionDetail.product_id, Transaction.transaction_date)
-        .all()
-    )
     purchase_price: Dict[Tuple[int, int], Decimal] = {}
     history_points: Dict[int, List[Tuple]] = defaultdict(list)
-    for tx_id, pid, tx_date, subtotal, qty in purchase_rows:
+    for tx_id, pid, tx_date, subtotal, qty in data["purchases"]:
         qty_d = _dec(qty)
-        if qty_d <= 0:
+        if pid not in wanted or qty_d <= 0:
             continue
         price = _dec(subtotal) / qty_d
         purchase_price[(tx_id, pid)] = price
         history_points[pid].append((tx_date, price))
     histories = {pid: _PriceHistory(pts) for pid, pts in history_points.items()}
 
-    # Giao dịch bán của user (để biết OUT nào là bán hàng)
-    sale_tx_ids = {
-        tx_id
-        for (tx_id,) in db.query(Transaction.transaction_id)
-        .join(Intent, Transaction.intent_id == Intent.intent_id)
-        .filter(Transaction.user_id == user_id, Intent.intent_name.in_(SALE_INTENTS))
-        .all()
-    }
-
-    ledger = (
-        db.query(InventoryTransaction)
-        .filter(
-            InventoryTransaction.user_id == user_id,
-            InventoryTransaction.product_id.in_(product_ids),
-        )
-        .order_by(
-            InventoryTransaction.product_id,
-            InventoryTransaction.created_at,
-            InventoryTransaction.inventory_transaction_id,
-        )
-        .all()
-    )
+    sale_tx_ids = data["sale_tx_ids"]
+    ledger = [row for row in data["ledger"] if row.product_id in wanted]
 
     # Dòng thời gian của từng sản phẩm: (thời điểm, thứ tự, loại, dữ liệu)
     events: List[Tuple] = [(row.product_id, row.created_at, 0, row.inventory_transaction_id, row) for row in ledger]
@@ -125,25 +172,8 @@ def fifo_sale_costs(
             for row in ledger
             if row.inventory_type == "OUT" and row.transaction_id in sale_tx_ids
         }
-        sale_rows = (
-            db.query(
-                TransactionDetail.transaction_id,
-                TransactionDetail.product_id,
-                Transaction.transaction_date,
-                func.sum(TransactionDetail.quantity),
-            )
-            .join(Transaction, TransactionDetail.transaction_id == Transaction.transaction_id)
-            .join(Intent, Transaction.intent_id == Intent.intent_id)
-            .filter(
-                Transaction.user_id == user_id,
-                Intent.intent_name.in_(SALE_INTENTS),
-                TransactionDetail.product_id.in_(product_ids),
-            )
-            .group_by(TransactionDetail.transaction_id, TransactionDetail.product_id, Transaction.transaction_date)
-            .all()
-        )
-        for tx_id, pid, tx_date, qty in sale_rows:
-            if (tx_id, pid) not in sold_out and _dec(qty) > 0:
+        for tx_id, pid, tx_date, _, qty in data["sales"]:
+            if pid in wanted and (tx_id, pid) not in sold_out and _dec(qty) > 0:
                 # Cùng thời điểm thì sổ kho (nhập) đi trước lần bán ảo
                 events.append((pid, tx_date, 1, tx_id, (tx_id, _dec(qty))))
     events.sort(key=lambda e: (e[0], e[1] is None, e[1] or 0, e[2], e[3]))
@@ -221,3 +251,40 @@ def latest_purchase_price(db: Session, user_id: int, product_id: int, end_dt) ->
     )
     row = base.filter(Transaction.transaction_date <= end_dt).first() or base.first()
     return _dec(row[0]) if row and row[0] is not None else ZERO
+
+
+def load_price_lines(db: Session, user_ids: List[int], product_ids: Iterable[int]) -> Dict[Tuple[int, int], List[Tuple]]:
+    """Bản nạp một lượt của `latest_purchase_price`: {(user_id, product_id): [(ngày, đơn giá)] mới nhất trước}."""
+    product_ids = [p for p in set(product_ids) if p]
+    lines: Dict[Tuple[int, int], List[Tuple]] = defaultdict(list)
+    if not product_ids or not user_ids:
+        return lines
+    for uid, pid, tx_date, price in (
+        db.query(
+            Transaction.user_id,
+            TransactionDetail.product_id,
+            Transaction.transaction_date,
+            TransactionDetail.unit_price,
+        )
+        .join(Transaction, TransactionDetail.transaction_id == Transaction.transaction_id)
+        .join(Intent, Transaction.intent_id == Intent.intent_id)
+        .filter(
+            Transaction.user_id.in_(user_ids),
+            Intent.intent_name.in_(PURCHASE_INTENTS),
+            TransactionDetail.product_id.in_(product_ids),
+        )
+        .order_by(Transaction.transaction_date.desc(), TransactionDetail.detail_id.desc())
+        .all()
+    ):
+        lines[(uid, pid)].append((tx_date, price))
+    return lines
+
+
+def pick_price(lines: List[Tuple], end_dt) -> Decimal:
+    """Chọn giá giống `latest_purchase_price`: gần nhất tới end_dt, không có thì gần nhất bất kỳ."""
+    if not lines:
+        return ZERO
+    for tx_date, price in lines:
+        if tx_date <= end_dt:
+            return _dec(price)
+    return _dec(lines[0][1])

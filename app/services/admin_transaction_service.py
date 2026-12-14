@@ -23,7 +23,7 @@ from app.models.category_model import Category
 from app.models.product_model import Product
 from app.models.customer_model import Customer
 from app.models.supplier_model import Supplier
-from app.services.report_service import ReportService
+from app.services.reports.bulk_cogs import bulk_sale_cogs
 from app.services.transaction_service import resolve_intent_type, INTENT_TYPE_MAPPING
 from app.utils.vn_search import vn_ilike
 
@@ -339,17 +339,18 @@ def _filtered_cogs(db: Session, filters: Dict) -> float:
     for row in sales:
         by_user.setdefault(row.user_id, []).append(row)
 
+    periods = {}
+    for user_id, rows in by_user.items():
+        dates = [r.transaction_date for r in rows]
+        periods[user_id] = (min(dates), max(dates))
+    costs = bulk_sale_cogs(db, periods)
+
     total = Decimal("0")
     for user_id, rows in by_user.items():
         ids = {r.transaction_id for r in rows}
-        dates = [r.transaction_date for r in rows]
-        business_type = ReportService._get_user_business_type(db, user_id).upper()
-        tx_cogs: Dict[int, Decimal] = {}
-        breakdown = ReportService.get_product_sales_breakdown(
-            db, user_id, min(dates), max(dates), business_type, tx_cogs_out=tx_cogs
-        )
+        business_type, has_sales, tx_cogs = costs[user_id]
         cogs = sum((v for k, v in tx_cogs.items() if k in ids), Decimal("0"))
-        if cogs == 0 and breakdown and business_type == "PRODUCER":
+        if cogs == 0 and has_sales and business_type == "PRODUCER":
             purchase = select(func.coalesce(func.sum(Transaction.total_amount), 0)).select_from(Transaction)
             purchase = _apply_filters(
                 purchase, user_id=user_id, group="purchase",

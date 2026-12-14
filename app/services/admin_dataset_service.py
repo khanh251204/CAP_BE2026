@@ -4,7 +4,7 @@ from typing import Optional, List, Dict, Any
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
-from sqlalchemy import and_, false, func, not_, or_
+from sqlalchemy import and_, case, false, func, not_, or_
 
 from app.models.voice_record_model import VoiceRecord
 from app.models.user_model import User
@@ -203,10 +203,12 @@ class AdminDatasetService:
     def get_summary(cls, db: Session) -> AdminDatasetSummaryResponse:
         total = db.query(func.count(VoiceRecord.voice_id)).scalar() or 0
 
-        zones = {"RAW": 0, "PROCESSED": 0, "DATASET": 0}
-        for row in db.query(VoiceRecord.status, VoiceRecord.transcript, VoiceRecord.transaction_id):
-            zones[cls._classify(row)] += 1
-        raw_count, proc_count, dataset_count = zones["RAW"], zones["PROCESSED"], zones["DATASET"]
+        # Đếm theo vùng ngay trong DB (cùng điều kiện với bộ lọc danh sách), không tải transcript về
+        zones = db.query(*(
+            func.coalesce(func.sum(case((cls._zone_condition(zone), 1), else_=0)), 0)
+            for zone in ("RAW", "PROCESSED", "DATASET")
+        )).select_from(VoiceRecord).one()
+        raw_count, proc_count, dataset_count = (int(v) for v in zones)
 
         # Intent distribution
         intent_rows = db.query(VoiceRecord.intent, func.count(VoiceRecord.voice_id))\

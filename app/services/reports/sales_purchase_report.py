@@ -1,6 +1,6 @@
 import logging
 from decimal import Decimal
-from typing import Optional, Dict, Any, List
+from typing import Callable, Optional, Dict, Any, List
 from datetime import datetime
 from sqlalchemy.orm import Session
 from sqlalchemy import func
@@ -15,6 +15,33 @@ from app.services.reports.report_base import ReportBase
 from app.services.reports.fifo_cost import fifo_sale_costs, latest_purchase_price
 
 logger = logging.getLogger(__name__)
+
+
+def allocate_line_cogs(sale_rows: List, fifo: Dict, price_of: Callable[[int], Decimal]) -> List[Optional[Decimal]]:
+    """Giá vốn của từng dòng bán theo đúng thứ tự `sale_rows` (None = dòng không gắn sản phẩm)."""
+    # Tổng SL bán của mỗi (giao dịch, sản phẩm) — chia giá vốn khi 1 giao dịch có nhiều dòng cùng sản phẩm
+    tx_qty: Dict[tuple, Decimal] = {}
+    for r in sale_rows:
+        key = (r.transaction_id, r.product_id)
+        tx_qty[key] = tx_qty.get(key, Decimal("0")) + Decimal(str(r.quantity or 0))
+
+    costs: List[Optional[Decimal]] = []
+    for r in sale_rows:
+        if not r.product_id:
+            costs.append(None)
+            continue
+        key = (r.transaction_id, r.product_id)
+        total_qty = tx_qty[key]
+        qty = Decimal(str(r.quantity or 0))
+        share = qty / total_qty if total_qty > 0 else Decimal("0")
+        fifo_qty, fifo_cost = fifo.get(key, (Decimal("0"), Decimal("0")))
+        line_cogs = fifo_cost * share
+        # Phần bán không qua sổ kho (vd: thành phẩm bán khi tồn = 0) -> giá nhập gần nhất
+        uncovered = max(total_qty - fifo_qty, Decimal("0")) * share
+        if uncovered > 0:
+            line_cogs += uncovered * price_of(r.product_id)
+        costs.append(line_cogs)
+    return costs
 
 
 class SalesPurchaseReportMixin(ReportBase):
@@ -55,35 +82,22 @@ class SalesPurchaseReportMixin(ReportBase):
             db, user_id, (r.product_id for r in sale_rows), untracked_sales=(bt == "SERVICE")
         )
 
-        # Tổng SL bán của mỗi (giao dịch, sản phẩm) — chia giá vốn khi 1 giao dịch có nhiều dòng cùng sản phẩm
-        tx_qty: Dict[tuple, Decimal] = {}
-        for r in sale_rows:
-            key = (r.transaction_id, r.product_id)
-            tx_qty[key] = tx_qty.get(key, Decimal("0")) + Decimal(str(r.quantity or 0))
+        fallback_price: Dict[int, Decimal] = {}
+
+        def price_of(product_id: int) -> Decimal:
+            if product_id not in fallback_price:
+                fallback_price[product_id] = latest_purchase_price(db, user_id, product_id, end_dt)
+            return fallback_price[product_id]
 
         groups: Dict[tuple, Dict[str, Any]] = {}
-        fallback_price: Dict[int, Decimal] = {}
-        for r in sale_rows:
-            qty = Decimal(str(r.quantity or 0))
+        for r, line_cogs in zip(sale_rows, allocate_line_cogs(sale_rows, fifo, price_of)):
             g = groups.setdefault((r.product_id, r.product_name, r.unit), {
                 "qty": Decimal("0"), "revenue": Decimal("0"), "cogs": Decimal("0"),
             })
-            g["qty"] += qty
+            g["qty"] += Decimal(str(r.quantity or 0))
             g["revenue"] += Decimal(str(r.subtotal or 0))
-            if not r.product_id:
+            if line_cogs is None:
                 continue
-
-            key = (r.transaction_id, r.product_id)
-            total_qty = tx_qty[key]
-            share = qty / total_qty if total_qty > 0 else Decimal("0")
-            fifo_qty, fifo_cost = fifo.get(key, (Decimal("0"), Decimal("0")))
-            line_cogs = fifo_cost * share
-            # Phần bán không qua sổ kho (vd: thành phẩm bán khi tồn = 0) -> giá nhập gần nhất
-            uncovered = max(total_qty - fifo_qty, Decimal("0")) * share
-            if uncovered > 0:
-                if r.product_id not in fallback_price:
-                    fallback_price[r.product_id] = latest_purchase_price(db, user_id, r.product_id, end_dt)
-                line_cogs += uncovered * fallback_price[r.product_id]
             g["cogs"] += line_cogs
             if tx_cogs_out is not None:
                 tx_cogs_out[r.transaction_id] = tx_cogs_out.get(r.transaction_id, Decimal("0")) + line_cogs

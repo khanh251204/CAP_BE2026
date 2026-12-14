@@ -62,9 +62,12 @@ class AdminProductService:
         user_id: Optional[int] = None,
         sort_by: str = "created_at",
         sort_order: str = "desc",
+        stock_status: Optional[str] = None,
     ) -> Dict:
         # === Base query ===
-        stmt = select(Product).options(joinedload(Product.user))
+        # Tồn kho lấy kèm trong cùng câu truy vấn (không truy vấn riêng cho từng sản phẩm)
+        stock_col = _latest_stock_column()
+        stmt = select(Product, stock_col).options(joinedload(Product.user))
         count_stmt = select(func.count()).select_from(Product)
 
         # === Filter: user_id + search (tên SP, đơn vị, chủ sở hữu, cửa hàng — hỗ trợ không dấu) ===
@@ -83,6 +86,12 @@ class AdminProductService:
             stmt = stmt.filter(Product.is_active == is_active)
             count_stmt = count_stmt.filter(Product.is_active == is_active)
 
+        # === Filter: còn hàng / hết hàng ===
+        if stock_status in ("in_stock", "out_of_stock"):
+            condition = stock_col > 0 if stock_status == "in_stock" else stock_col <= 0
+            stmt = stmt.filter(condition)
+            count_stmt = count_stmt.filter(condition)
+
         # === Count total ===
         total = db.scalar(count_stmt) or 0
 
@@ -100,18 +109,16 @@ class AdminProductService:
         offset = (page - 1) * limit
         stmt = stmt.offset(offset).limit(limit)
 
-        products = db.scalars(stmt).unique().all()
+        rows = db.execute(stmt).unique().all()
         total_pages = ceil(total / limit) if limit > 0 else 0
 
         # === Serialize items with stock calculation ===
-        inv_repo = InventoryStockRepository(db)
         items = []
-        for p in products:
+        for p, stock in rows:
             user_obj = p.user
             if user_obj is None and p.user_id:
                 user_obj = db.query(User).filter(User.user_id == p.user_id).first()
-            stock = float(inv_repo.get_latest_stock(user_id=p.user_id, product_id=p.product_id))
-            items.append(_serialize_product_item(p, stock_quantity=stock, user=user_obj))
+            items.append(_serialize_product_item(p, stock_quantity=float(stock or 0), user=user_obj))
 
         return {
             "items": items,
@@ -236,6 +243,22 @@ def _apply_owner_search(stmt, search: Optional[str] = None, user_id: Optional[in
         ])
         stmt = stmt.filter(or_(*conditions))
     return stmt
+
+
+def _latest_stock_column():
+    """Tồn hiện tại = `quantity_after` của dòng sổ kho mới nhất, giống `get_latest_stock`."""
+    latest = (
+        select(InventoryTransaction.quantity_after)
+        .where(
+            InventoryTransaction.user_id == Product.user_id,
+            InventoryTransaction.product_id == Product.product_id,
+        )
+        .order_by(InventoryTransaction.inventory_transaction_id.desc())
+        .limit(1)
+        .correlate(Product)
+        .scalar_subquery()
+    )
+    return func.coalesce(latest, 0)
 
 
 def _safe_float(val, default: float = 0.0) -> float:
