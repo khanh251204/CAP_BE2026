@@ -87,7 +87,8 @@ class AdminVoiceRepository:
         confidence_min: Optional[float] = None,
         confidence_max: Optional[float] = None,
         from_date: Optional[datetime] = None,
-        to_date: Optional[datetime] = None
+        to_date: Optional[datetime] = None,
+        extra_condition=None,
     ) -> Tuple[List[Tuple[VoiceRecord, Optional[User], Optional[Transaction], Optional[str]]], int]:
         """
         Lấy danh sách bản ghi voice processing bằng truy vấn database tối ưu với SQL JOIN và Pagination.
@@ -133,6 +134,10 @@ class AdminVoiceRepository:
                 filters.append(or_(func.upper(VoiceRecord.status) == "SUCCESS", VoiceRecord.status.is_(None)))
             else:
                 filters.append(VoiceRecord.status.ilike(clean_status))
+
+        # Điều kiện riêng của nơi gọi (vd vùng Data Lake)
+        if extra_condition is not None:
+            filters.append(extra_condition)
 
         if filters:
             query = query.filter(and_(*filters))

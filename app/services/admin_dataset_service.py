@@ -4,7 +4,7 @@ from typing import Optional, List, Dict, Any
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import and_, false, func, not_, or_
 
 from app.models.voice_record_model import VoiceRecord
 from app.models.user_model import User
@@ -35,6 +35,27 @@ class AdminDatasetService:
             return "DATASET"
         return "PROCESSED"
 
+    @staticmethod
+    def _zone_condition(zone: str):
+        """Điều kiện SQL tương đương `_classify`, để lọc vùng và phân trang ngay trong DB. Sửa một bên thì sửa cả bên kia."""
+        text = VoiceRecord.transcript
+        for blank in ("\n", "\r", "\t"):
+            text = func.replace(text, blank, "")
+        is_raw = or_(
+            func.coalesce(VoiceRecord.status, "") == "FAILED",
+            func.trim(func.coalesce(text, "")) == "",
+        )
+        is_confirmed = or_(
+            func.coalesce(VoiceRecord.status, "") == "SUCCESS",
+            VoiceRecord.transaction_id.isnot(None),
+        )
+        conditions = {
+            "RAW": is_raw,
+            "DATASET": and_(not_(is_raw), is_confirmed),
+            "PROCESSED": and_(not_(is_raw), not_(is_confirmed)),
+        }
+        return conditions.get(zone, false())
+
     @classmethod
     def list_dataset(
         cls,
@@ -56,13 +77,15 @@ class AdminDatasetService:
         if from_date and to_date and from_date > to_date:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="from không được lớn hơn to")
 
-        # Khi lọc theo data_type (zone), phân loại phụ thuộc vào llm_output / UserCorrection nên không thể lọc bằng SQL trước khi phân trang.
-        # Lấy toàn bộ bản ghi thỏa điều kiện SQL trước rồi lọc & phân trang chính xác.
+        # Vùng (RAW / PROCESSED / DATASET) lọc và phân trang ngay trong DB.
+        # Riêng bộ lọc cũ FEEDBACK / CORRECTION phụ thuộc llm_output / UserCorrection nên vẫn phải duyệt từng bản ghi.
         target_type = data_type.strip().upper() if data_type and data_type.strip() else None
+        by_correction = target_type in ("FEEDBACK", "CORRECTION")
         records, total_count = AdminVoiceRepository.get_voice_records(
             db=db,
-            page=1 if target_type else page,
-            limit=10000 if target_type else limit,
+            page=1 if by_correction else page,
+            limit=10000 if by_correction else limit,
+            extra_condition=cls._zone_condition(target_type) if target_type and not by_correction else None,
             search=search,
             intent=intent,
             status=status_filter,
@@ -80,14 +103,9 @@ class AdminDatasetService:
             # 3 vùng: DATASET (sơ khai, chưa đạt mức Gold) > PROCESSED (Silver, gồm cả mẫu có hiệu chỉnh) > RAW (Bronze)
             classified_type = cls._classify(record)
 
-            if target_type:
-                if target_type in ("FEEDBACK", "CORRECTION"):
-                    # Tương thích bộ lọc cũ: mẫu có hiệu chỉnh của người dùng (thuộc vùng Processed)
-                    matches = bool(correction)
-                else:
-                    matches = classified_type == target_type
-                if not matches:
-                    continue
+            # Tương thích bộ lọc cũ: mẫu có hiệu chỉnh của người dùng (thuộc vùng Processed)
+            if by_correction and not correction:
+                continue
 
             storage_meta = DataLakeService.get_storage_meta(record.voice_id, record.created_at)
 
@@ -116,7 +134,7 @@ class AdminDatasetService:
                 )
             )
 
-        if target_type:
+        if by_correction:
             total_count = len(items)
             start = (page - 1) * limit
             items = items[start : start + limit]
