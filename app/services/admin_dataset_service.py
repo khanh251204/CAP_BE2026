@@ -67,9 +67,12 @@ class AdminDatasetService:
     ) -> Tuple[str, bool, bool]:
         """
         Trả về (primary_data_type, in_feedback_zone, in_dataset_zone):
-        - Tầng 3 (FEEDBACK): có correction của người dùng HOẶC Admin đã sửa nhãn (transcript/intent/entities).
-        - Tầng 4 (DATASET): giao dịch đã xác nhận thành công (SUCCESS) HOẶC đã được Admin duyệt nhãn chuẩn (READY/EXPORTED/TRAINED),
-          kể cả khi bản ghi đó đồng thời có mặt ở Tầng 3 (FEEDBACK).
+        - Tầng 2 (PROCESSED): AI đã xử lý nhưng người dùng KHÔNG xác nhận (hủy, quá hạn, AI thiếu thông tin / lỗi).
+        - Tầng 3 (FEEDBACK): người dùng đã bấm xác nhận (giữ nguyên hoặc có tinh chỉnh) HOẶC Admin đã sửa nhãn
+          (transcript/intent/entities).
+        - Tầng 4 (DATASET / Gold): CHỈ khi Admin đã duyệt nhãn chuẩn (có nhãn Admin hoặc READY/EXPORTED/TRAINED) và có
+          transcript + intent cuối cùng, kể cả khi bản ghi đó đồng thời có mặt ở Tầng 3 (FEEDBACK).
+          Người dùng bấm xác nhận (có hoặc không tinh chỉnh) chưa đủ: mẫu chờ Admin duyệt nằm ở Tầng 2 (PROCESSED).
         """
         raw_intent = record.intent or intent_fallback or llm_data.get("intent")
         t_status = str(train_meta.get("training_status") or "").upper()
@@ -92,11 +95,11 @@ class AdminDatasetService:
             or labeled_entities is not None
         )
 
-        in_feedback = bool(correction) or has_admin_correction
-        is_success = (record.status == "SUCCESS") or (bool(record.transaction_id) and record.status != "FAILED")
+        is_confirmed = (record.status == "SUCCESS") or (bool(record.transaction_id) and record.status != "FAILED")
+        in_feedback = is_confirmed or bool(correction) or has_admin_correction
         final_transcript = (labeled_transcript or record.transcript or "").strip()
         final_intent = labeled_intent or raw_intent
-        in_dataset = not is_skipped and bool((is_success or has_admin_label) and final_transcript and final_intent)
+        in_dataset = not is_skipped and bool(has_admin_label and final_transcript and final_intent)
 
         if in_feedback:
             primary = "FEEDBACK"
@@ -178,7 +181,7 @@ class AdminDatasetService:
                 if target_type == "RAW":
                     matches = bool(record.audio_path) or classified_type == "RAW"
                 elif target_type == "PROCESSED":
-                    matches = bool(record.transcript or record.llm_output) or classified_type == "PROCESSED"
+                    matches = classified_type == "PROCESSED"
                 elif target_type == "FEEDBACK":
                     matches = in_feedback
                 elif target_type == "DATASET":
@@ -368,16 +371,22 @@ class AdminDatasetService:
             VoiceRecord.audio_path.isnot(None)
         ).scalar() or 0
 
-        proc_count = db.query(func.count(VoiceRecord.voice_id)).filter(
-            or_(VoiceRecord.transcript.isnot(None), VoiceRecord.llm_output.isnot(None))
-        ).scalar() or 0
-
-        dataset_count = db.query(func.count(VoiceRecord.voice_id)).filter(
-            and_(
-                VoiceRecord.transcript.isnot(None),
-                or_(VoiceRecord.status == "SUCCESS", and_(VoiceRecord.transaction_id.isnot(None), VoiceRecord.status != "FAILED"))
-            )
-        ).scalar() or 0
+        # Processed / Feedback tính ở dưới (cần hợp các tập id để khớp bộ lọc từng tầng)
+        ai_ids = {
+            int(r[0])
+            for r in db.query(VoiceRecord.voice_id).filter(
+                or_(VoiceRecord.transcript.isnot(None), VoiceRecord.llm_output.isnot(None))
+            ).all()
+        }
+        confirmed_ids = {
+            int(r[0])
+            for r in db.query(VoiceRecord.voice_id).filter(
+                or_(
+                    VoiceRecord.status == "SUCCESS",
+                    and_(VoiceRecord.transaction_id.isnot(None), VoiceRecord.status != "FAILED"),
+                )
+            ).all()
+        }
 
         # Intent distribution
         intent_rows = db.query(VoiceRecord.intent, func.count(VoiceRecord.voice_id))\
@@ -401,7 +410,6 @@ class AdminDatasetService:
         }
         registry = DataLakeService.load_training_registry()
         admin_corr_ids = set()
-        admin_ready_ids = set()
         for vid_str, entry in registry.items():
             if not vid_str.isdigit() or not isinstance(entry, dict):
                 continue
@@ -410,22 +418,16 @@ class AdminDatasetService:
                 continue
             if entry.get("labeled_transcript") or entry.get("labeled_intent") or entry.get("labeled_entities") is not None:
                 admin_corr_ids.add(int(vid_str))
-            if st in ("READY", "EXPORTED", "TRAINED") or entry.get("labeled_at"):
-                admin_ready_ids.add(int(vid_str))
 
-        corr_count = len(db_corr_ids | admin_corr_ids)
+        # Feedback = người dùng đã xác nhận (có hoặc không tinh chỉnh) + mẫu có hiệu chỉnh của người dùng / Admin
+        feedback_ids = confirmed_ids | db_corr_ids | admin_corr_ids
+        corr_count = len(feedback_ids)
 
-        if admin_ready_ids:
-            succ_ids = {
-                int(r[0])
-                for r in db.query(VoiceRecord.voice_id).filter(
-                    and_(
-                        VoiceRecord.transcript.isnot(None),
-                        or_(VoiceRecord.status == "SUCCESS", and_(VoiceRecord.transaction_id.isnot(None), VoiceRecord.status != "FAILED"))
-                    )
-                ).all()
-            }
-            dataset_count = len(succ_ids | admin_ready_ids)
+        # Gold = chỉ mẫu Admin đã duyệt nhãn (người dùng bấm xác nhận chưa đủ)
+        approved_ids = DataLakeService.approved_voice_ids(registry)
+        dataset_count = len(approved_ids)
+        # Processed = AI đã xử lý nhưng người dùng không xác nhận (hủy / quá hạn / thiếu thông tin)
+        proc_count = len(ai_ids - feedback_ids - approved_ids)
 
         # Training status breakdown từ training_registry.json
         training_breakdown: Dict[str, int] = {

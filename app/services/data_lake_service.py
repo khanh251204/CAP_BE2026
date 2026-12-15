@@ -391,6 +391,30 @@ class DataLakeService:
         cls.init_storage()
         return os.path.join(cls.get_base_dir(), "training_registry.json")
 
+    @staticmethod
+    def approved_voice_ids(registry: dict) -> set:
+        """
+        Mẫu Admin ĐÃ DUYỆT NHÃN = đủ điều kiện vào tầng Dataset (Gold): có nhãn Admin (ngày gán nhãn / nhãn transcript,
+        intent, entities) hoặc trạng thái huấn luyện READY / EXPORTED / TRAINED, và không bị đánh dấu SKIPPED.
+        Người dùng bấm xác nhận KHÔNG đủ để vào Gold. Một nguồn duy nhất cho danh sách, thẻ thống kê và Tổng quan.
+        """
+        ids = set()
+        for vid, entry in (registry or {}).items():
+            if not str(vid).isdigit() or not isinstance(entry, dict):
+                continue
+            st = str(entry.get("training_status") or "PENDING").upper()
+            if st == "SKIPPED":
+                continue
+            if (
+                entry.get("labeled_at")
+                or entry.get("labeled_transcript")
+                or entry.get("labeled_intent")
+                or entry.get("labeled_entities") is not None
+                or st in ("READY", "EXPORTED", "TRAINED")
+            ):
+                ids.add(int(vid))
+        return ids
+
     @classmethod
     def load_training_registry(cls) -> Dict[str, Dict[str, Any]]:
         path = cls.get_training_registry_path()

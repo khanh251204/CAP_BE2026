@@ -872,7 +872,21 @@ async def confirm_action(
                     final_intent=intent,
                 )
             except Exception as e:
-                logger.warning(f"Lỗi liên kết voice record: {e}")
+                logger.warning(f"Lỗi liên kết voice record {voice_id}: {e}", exc_info=True)
+                # Phiên DB của request có thể đã hỏng (rollback treo): thử lại bằng phiên mới để không mất liên kết
+                try:
+                    from app.configs.database import SessionLocal
+                    with SessionLocal() as retry_db:
+                        link_voice_record_to_transaction(
+                            db=retry_db,
+                            voice_id=voice_id,
+                            transaction_id=tx_id,
+                            user_id=current_user_id,
+                            status="SUCCESS",
+                            final_intent=intent,
+                        )
+                except Exception as e2:
+                    logger.error(f"Liên kết voice record {voice_id} thất bại cả lần thử lại: {e2}", exc_info=True)
 
         try:
             from app.services.websocket_manager import trigger_report_update

@@ -228,6 +228,51 @@ def mark_voice_record_failed_bg(voice_id: int, user_id: int, reason: str) -> Non
         logger.warning(f"Lỗi cập nhật VoiceRecord {voice_id} sang FAILED: {ex}")
 
 
+def heal_voice_record_from_transaction(db: Session, rec: VoiceRecord, window_seconds: int = 900) -> bool:
+    """
+    Phiên còn PROCESSING nhưng người dùng ĐÃ xác nhận (có giao dịch VOICE tạo sau phiên, chưa gắn với phiên nào):
+    gắn lại và chuyển SUCCESS thay vì để rơi vào "Quá hạn không xác nhận".
+    Chỉ gắn khi giao dịch tạo trước phiên ghi âm kế tiếp của cùng người dùng (tránh gắn nhầm khi ghi liên tiếp).
+    Trả True nếu đã gắn.
+    """
+    from datetime import timedelta
+    from sqlalchemy import exists
+    from app.models.transaction_model import Transaction
+
+    if not rec.user_id or not rec.created_at:
+        return False
+
+    next_voice_at = (
+        db.query(VoiceRecord.created_at)
+        .filter(VoiceRecord.user_id == rec.user_id, VoiceRecord.created_at > rec.created_at)
+        .order_by(VoiceRecord.created_at.asc())
+        .limit(1)
+        .scalar()
+    )
+    upper = rec.created_at + timedelta(seconds=window_seconds)
+    if next_voice_at is not None and next_voice_at < upper:
+        upper = next_voice_at
+
+    tx = (
+        db.query(Transaction)
+        .filter(
+            Transaction.user_id == rec.user_id,
+            Transaction.input_method == "VOICE",
+            Transaction.created_at >= rec.created_at,
+            Transaction.created_at < upper,
+            ~exists().where(VoiceRecord.transaction_id == Transaction.transaction_id),
+        )
+        .order_by(Transaction.created_at.asc())
+        .first()
+    )
+    if not tx:
+        return False
+    rec.transaction_id = tx.transaction_id
+    rec.status = "SUCCESS"
+    rec.error_message = None
+    return True
+
+
 def expire_stale_processing_records(ttl_seconds: int = 600) -> int:
     """
     Chuyển các Voice_Record kẹt ở PROCESSING quá TTL (mặc định 10 phút — khớp TTL Redis)
@@ -248,12 +293,23 @@ def expire_stale_processing_records(ttl_seconds: int = 600) -> int:
         )
         if not rows:
             return 0
+        expired = 0
         for rec in rows:
+            try:
+                if heal_voice_record_from_transaction(db, rec):
+                    logger.warning(
+                        "[PendingVoiceCleanup] Phiên %s đã có giao dịch %s nhưng chưa được gắn: gắn lại, đặt SUCCESS.",
+                        rec.voice_id, rec.transaction_id,
+                    )
+                    continue
+            except Exception as ex:
+                logger.warning("[PendingVoiceCleanup] Không đối chiếu được giao dịch cho phiên %s: %s", rec.voice_id, ex)
             rec.status = "FAILED"
             if not rec.error_message:
                 rec.error_message = "Quá hạn 10 phút không xác nhận"
+            expired += 1
         db.commit()
-        return len(rows)
+        return expired
 
 
 class PendingVoiceCleanupScheduler:

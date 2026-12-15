@@ -274,10 +274,7 @@ class AdminDashboardService:
         # 4. DATASET / DATA LAKE SUMMARY
         # ========================================
         total_vr = db.query(func.count(VoiceRecord.voice_id)).scalar() or 0
-        ds_records = db.query(func.count(VoiceRecord.voice_id)).filter(
-            VoiceRecord.transcript.isnot(None),
-            func.upper(VoiceRecord.status) == "SUCCESS"
-        ).scalar() or 0
+        ds_records = 0  # tính bên dưới từ registry: chỉ mẫu Admin đã duyệt nhãn (Gold)
 
         # Đếm đúng các bản ghi có hiệu chỉnh từ bảng UserCorrection (không đếm nhầm mọi giao dịch)
         try:
@@ -289,6 +286,7 @@ class AdminDashboardService:
         # Đọc tiến độ huấn luyện thực tế từ Data Lake training_registry.json
         from app.services.data_lake_service import DataLakeService
         registry = DataLakeService.load_training_registry()
+        ds_records = len(DataLakeService.approved_voice_ids(registry))
         trained_count = 0
         ready_count = 0
         for entry in registry.values():
