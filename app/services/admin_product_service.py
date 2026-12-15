@@ -77,6 +77,7 @@ class AdminProductService:
         user_id: Optional[int] = None,
         sort_by: str = "created_at",
         sort_order: str = "desc",
+        stock_status: Optional[str] = None,
     ) -> Dict:
         # === Base query ===
         stmt = select(Product).options(joinedload(Product.user))
@@ -125,6 +126,12 @@ class AdminProductService:
             ])
             stmt = stmt.filter(or_(*search_conditions))
             count_stmt = count_stmt.filter(or_(*search_conditions))
+
+        # === Filter: còn hàng / hết hàng / sắp hết (BE lọc sẵn, Admin không phải tải hết sản phẩm về rồi lọc) ===
+        if stock_status in ("in_stock", "out_of_stock", "low_stock"):
+            condition = _stock_status_condition(db, stmt, stock_status)
+            stmt = stmt.filter(condition)
+            count_stmt = count_stmt.filter(condition)
 
         # === Count total ===
         total = db.scalar(count_stmt) or 0
@@ -277,6 +284,60 @@ class AdminProductService:
 # ========================================
 # Helper Functions
 # ========================================
+
+def _latest_stock_column():
+    """Tồn hiện tại = `quantity_after` của dòng sổ kho mới nhất, giống `get_latest_stock`."""
+    latest = (
+        select(InventoryTransaction.quantity_after)
+        .where(
+            InventoryTransaction.user_id == Product.user_id,
+            InventoryTransaction.product_id == Product.product_id,
+        )
+        .order_by(InventoryTransaction.inventory_transaction_id.desc())
+        .limit(1)
+        .correlate(Product)
+        .scalar_subquery()
+    )
+    return func.coalesce(latest, 0)
+
+
+def _stock_status_condition(db: Session, base_stmt, stock_status: str):
+    """
+    Điều kiện lọc theo "số có thể bán" = tồn kho + số phần làm được từ nguyên liệu (cùng cách Admin hiển thị).
+    Số phần làm được chỉ tính cho thành phẩm có BOM, nên chỉ cần tính cho các sản phẩm "ứng viên" mà tồn kho
+    trong DB chưa đủ để kết luận:
+      - out_of_stock: ứng viên = tồn <= 0; hết hàng khi cũng không làm được phần nào
+      - in_stock:     tồn > 0 chắc chắn còn hàng; ứng viên = tồn <= 0 nhưng làm được >= 1 phần
+      - low_stock:    ứng viên = tồn <= mức tối thiểu (> 0); sắp hết khi 0 < có thể bán <= mức tối thiểu
+    """
+    stock_col = _latest_stock_column()
+    if stock_status == "low_stock":
+        cand_cond = (Product.min_quantity > 0) & (stock_col <= Product.min_quantity)
+    else:
+        cand_cond = stock_col <= 0
+    candidates = db.scalars(base_stmt.filter(cand_cond)).unique().all()
+
+    inv_repo = InventoryStockRepository(db)
+    bom_map = _load_bom_map(db, [p.product_id for p in candidates])
+    producible_map = _attach_producible(inv_repo, candidates, bom_map)
+
+    def producible(p: Product) -> float:
+        return float((producible_map.get(p.product_id) or {}).get("quantity") or 0)
+
+    if stock_status == "out_of_stock":
+        return Product.product_id.in_([p.product_id for p in candidates if producible(p) <= 0])
+    if stock_status == "in_stock":
+        return or_(stock_col > 0, Product.product_id.in_([p.product_id for p in candidates if producible(p) > 0]))
+
+    stock_map = inv_repo.get_latest_stocks_batch([(p.user_id, p.product_id) for p in candidates])
+    low_ids = []
+    for p in candidates:
+        available = max(0.0, float(stock_map.get((p.user_id, p.product_id), 0.0))) + producible(p)
+        min_qty = float(p.min_quantity or 0)
+        if available > 0 and min_qty > 0 and available <= min_qty:
+            low_ids.append(p.product_id)
+    return Product.product_id.in_(low_ids)
+
 
 def _safe_float(val, default: float = 0.0) -> float:
     if val is None:

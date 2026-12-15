@@ -2,7 +2,7 @@ import math
 from datetime import datetime, date, time
 from typing import Optional, Dict, Any, List, Tuple
 from sqlalchemy.orm import Session
-from sqlalchemy import or_, and_, func
+from sqlalchemy import or_, and_, func, case
 
 from app.models.system_log_model import SystemLog, SystemLogLevel, SystemLogStep
 
@@ -100,23 +100,23 @@ class AdminSystemLogService:
             SystemLog.created_at <= end_dt
         )
 
-        # Tổng số request (tính các log ghi nhận HTTP request hoặc tổng log)
-        total_requests = base_query.count()
+        def count_of(cond):
+            return func.coalesce(func.sum(case((cond, 1), else_=0)), 0)
 
-        # Số lỗi và cảnh báo
-        error_count = base_query.filter(SystemLog.level == SystemLogLevel.ERROR.value).count()
-        warning_count = base_query.filter(SystemLog.level == SystemLogLevel.WARNING.value).count()
+        # Gộp các phép đếm vào một truy vấn
+        total_requests, error_count, warning_count, http_count, success_count = (
+            int(v) for v in base_query.with_entities(
+                func.count(SystemLog.id),
+                count_of(SystemLog.level == SystemLogLevel.ERROR.value),
+                count_of(SystemLog.level == SystemLogLevel.WARNING.value),
+                count_of(SystemLog.status_code.isnot(None)),
+                count_of(and_(SystemLog.status_code >= 200, SystemLog.status_code < 400)),
+            ).one()
+        )
 
         # Tính tỷ lệ thành công:
         # Nếu có HTTP request (status_code không None), tính theo status_code < 400
-        http_requests = base_query.filter(SystemLog.status_code.isnot(None))
-        http_count = http_requests.count()
-
         if http_count > 0:
-            success_count = http_requests.filter(
-                SystemLog.status_code >= 200,
-                SystemLog.status_code < 400
-            ).count()
             success_rate = round((success_count / http_count) * 100.0, 2)
         elif total_requests > 0:
             success_rate = round(((total_requests - error_count) / total_requests) * 100.0, 2)
@@ -134,13 +134,21 @@ class AdminSystemLogService:
             )
         )
 
-        durations = [row[0] for row in voice_query.with_entities(SystemLog.duration_ms).all() if row[0] is not None]
+        # Trung bình và p95 tính trong DB, không tải toàn bộ thời gian xử lý trong ngày
+        duration_count, duration_avg = voice_query.with_entities(
+            func.count(SystemLog.duration_ms), func.avg(SystemLog.duration_ms)
+        ).one()
 
-        if durations:
-            avg_processing_ms = round(sum(durations) / len(durations), 2)
-            durations.sort()
-            p95_index = max(0, math.ceil(0.95 * len(durations)) - 1)
-            p95_processing_ms = float(durations[p95_index])
+        if duration_count:
+            avg_processing_ms = round(float(duration_avg), 2)
+            p95_index = max(0, math.ceil(0.95 * duration_count) - 1)
+            p95_processing_ms = float(
+                voice_query.with_entities(SystemLog.duration_ms)
+                .order_by(SystemLog.duration_ms)
+                .offset(p95_index)
+                .limit(1)
+                .scalar()
+            )
         else:
             avg_processing_ms = 0.0
             p95_processing_ms = 0.0

@@ -64,6 +64,12 @@ def list_products(
         None,
         description="Lọc các sản phẩm chưa có giá bán (unit_price <= 0 hoặc NULL)"
     ),
+    stock_status: Optional[str] = Query(
+        None,
+        pattern="^(in_stock|out_of_stock|low_stock)$",
+        description="Lọc theo số có thể bán (tồn kho + số phần làm được từ nguyên liệu): "
+                    "in_stock (còn hàng), out_of_stock (hết hàng), low_stock (sắp hết: <= mức tối thiểu)"
+    ),
     sort_by: Optional[str] = Query(
         "created_at",
         description="Sắp xếp theo: created_at, product_name, unit_price, product_id, owner_name, user_name, store_name"
@@ -82,6 +88,7 @@ def list_products(
         product_type=product_type,
         is_active=is_active,
         missing_price=missing_price,
+        stock_status=stock_status,
         user_id=user_id,
         sort_by=sort_by or "created_at",
         sort_order=sort_order or "desc",

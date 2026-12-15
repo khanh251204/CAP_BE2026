@@ -1,7 +1,7 @@
 import logging
 from collections import defaultdict
 from decimal import Decimal
-from typing import Optional, Dict, Any, List, Set, Tuple
+from typing import Callable, Optional, Dict, Any, List, Set, Tuple
 from datetime import datetime
 from sqlalchemy.orm import Session
 from sqlalchemy import func
@@ -15,9 +15,176 @@ from app.models.bom_model import BillOfMaterial
 from app.models.supplier_model import Supplier
 from app.services.period_service import PeriodService
 from app.services.reports.report_base import ReportBase
-from app.services.reports.fifo_cost import fifo_sale_costs, latest_purchase_price
+from app.services.reports.fifo_cost import compute_fifo, fifo_sale_costs, latest_purchase_price, load_fifo_rows
 
 logger = logging.getLogger(__name__)
+
+
+def sale_tx_qty(sale_rows: List) -> Dict[tuple, Decimal]:
+    """Tổng SL bán của mỗi (giao dịch, sản phẩm) — chia giá vốn khi 1 giao dịch có nhiều dòng cùng sản phẩm."""
+    tx_qty: Dict[tuple, Decimal] = {}
+    for r in sale_rows:
+        key = (r.transaction_id, r.product_id)
+        tx_qty[key] = tx_qty.get(key, Decimal("0")) + Decimal(str(r.quantity or 0))
+    return tx_qty
+
+
+def allocate_line_cogs(
+    sale_rows: List,
+    fifo: Dict,
+    price_of: Callable[[int], Decimal],
+    material_cost: Optional[Dict[Tuple[int, int], Decimal]] = None,
+) -> List[Optional[Decimal]]:
+    """Giá vốn của từng dòng bán theo đúng thứ tự `sale_rows` (None = dòng không gắn sản phẩm)."""
+    material_cost = material_cost or {}
+    tx_qty = sale_tx_qty(sale_rows)
+    costs: List[Optional[Decimal]] = []
+    for r in sale_rows:
+        if not r.product_id:
+            costs.append(None)
+            continue
+        key = (r.transaction_id, r.product_id)
+        total_qty = tx_qty[key]
+        qty = Decimal(str(r.quantity or 0))
+        share = qty / total_qty if total_qty > 0 else Decimal("0")
+        fifo_qty, fifo_cost = fifo.get(key, (Decimal("0"), Decimal("0")))
+        line_cogs = fifo_cost * share
+        bom_cost = material_cost.get(key)
+        if bom_cost is not None:
+            # Phần làm từ nguyên liệu theo định mức
+            line_cogs += bom_cost * share
+        # Phần bán không qua sổ kho (vd: thành phẩm bán khi tồn = 0) -> giá nhập gần nhất
+        uncovered = max(total_qty - fifo_qty, Decimal("0")) * share
+        if uncovered > 0 and bom_cost is None:
+            line_cogs += uncovered * price_of(r.product_id)
+        costs.append(line_cogs)
+    return costs
+
+
+class BomInputs:
+    """Dữ liệu một cửa hàng cần để tính giá vốn nguyên liệu của món có định mức (xem `load_bom_inputs`)."""
+
+    __slots__ = ("materials_by_tx", "mat_fifo", "bom_need")
+
+    def __init__(self):
+        self.materials_by_tx: Dict[int, Set[int]] = defaultdict(set)
+        self.mat_fifo: Dict[Tuple[int, int], Tuple[Decimal, Decimal]] = {}
+        self.bom_need: Dict[Tuple[int, int], Decimal] = {}
+
+
+def load_bom_inputs(db: Session, rows_by_user: Dict[int, List]) -> Dict[int, "BomInputs"]:
+    """
+    Nạp dữ liệu giá vốn nguyên liệu của nhiều cửa hàng bằng số truy vấn cố định.
+    rows_by_user: {user_id: các dòng bán trong kỳ}. Cửa hàng không có xuất nguyên liệu kèm giao dịch bán thì không có mặt trong kết quả.
+    """
+    sale_tx_by_user: Dict[int, Set[int]] = {}
+    sold_by_user: Dict[int, Dict[int, Set[int]]] = {}
+    for uid, rows in rows_by_user.items():
+        sold_by_tx: Dict[int, Set[int]] = defaultdict(set)
+        for r in rows:
+            if r.product_id:
+                sold_by_tx[r.transaction_id].add(r.product_id)
+        if sold_by_tx:
+            sold_by_user[uid] = sold_by_tx
+            sale_tx_by_user[uid] = set(sold_by_tx)
+    if not sale_tx_by_user:
+        return {}
+
+    all_tx_ids = {t for ids in sale_tx_by_user.values() for t in ids}
+    out_rows = (
+        db.query(InventoryTransaction.user_id, InventoryTransaction.transaction_id, InventoryTransaction.product_id)
+        .filter(
+            InventoryTransaction.user_id.in_(list(sale_tx_by_user)),
+            InventoryTransaction.inventory_type == "OUT",
+            InventoryTransaction.transaction_id.in_(all_tx_ids),
+        )
+        .distinct()
+        .all()
+    )
+    result: Dict[int, BomInputs] = {}
+    for uid, tx_id, pid in out_rows:
+        if tx_id not in sale_tx_by_user.get(uid, ()):
+            continue
+        if pid not in sold_by_user[uid][tx_id]:
+            result.setdefault(uid, BomInputs()).materials_by_tx[tx_id].add(pid)
+    if not result:
+        return {}
+
+    material_ids_by_user = {
+        uid: {pid for mids in inp.materials_by_tx.values() for pid in mids} for uid, inp in result.items()
+    }
+    fifo_rows = load_fifo_rows(
+        db, list(result), {pid for ids in material_ids_by_user.values() for pid in ids}
+    )
+    finished_ids_by_user = {
+        uid: {pid for tx_id in inp.materials_by_tx for pid in sold_by_user[uid][tx_id]}
+        for uid, inp in result.items()
+    }
+    for uid, inp in result.items():
+        inp.mat_fifo = compute_fifo(fifo_rows[uid], material_ids_by_user[uid])
+
+    for line in (
+        db.query(BillOfMaterial)
+        .filter(
+            BillOfMaterial.user_id.in_(list(result)),
+            BillOfMaterial.finished_product_id.in_({p for ids in finished_ids_by_user.values() for p in ids}),
+            BillOfMaterial.material_product_id.in_({p for ids in material_ids_by_user.values() for p in ids}),
+        )
+        .all()
+    ):
+        uid = line.user_id
+        if (
+            uid in result
+            and line.finished_product_id in finished_ids_by_user[uid]
+            and line.material_product_id in material_ids_by_user[uid]
+        ):
+            result[uid].bom_need[(line.finished_product_id, line.material_product_id)] = Decimal(
+                str(line.quantity_per_unit or 0)
+            )
+    return result
+
+
+def compute_bom_costs(
+    sale_rows,
+    tx_qty: Dict[tuple, Decimal],
+    own_fifo: Dict[Tuple[int, int], Tuple[Decimal, Decimal]],
+    inputs: Optional[BomInputs],
+) -> Dict[Tuple[int, int], Decimal]:
+    """
+    {(transaction_id bán, product_id thành phẩm): giá vốn nguyên liệu đã xuất cho phần thành phẩm đó}.
+
+    Nguyên liệu xuất kho gắn với giao dịch bán (OUT, transaction_id = giao dịch bán) mà không phải chính
+    mặt hàng được bán. Một giao dịch có nhiều món dùng chung nguyên liệu (vd phở + bún cùng thịt bò):
+    chia giá vốn nguyên liệu theo lượng cần theo định mức hiện tại x số phần làm từ nguyên liệu;
+    không có định mức để đối chiếu thì chia đều theo số phần.
+    """
+    if inputs is None or not inputs.materials_by_tx:
+        return {}
+    sold_by_tx: Dict[int, Set[int]] = defaultdict(set)
+    for r in sale_rows:
+        if r.product_id:
+            sold_by_tx[r.transaction_id].add(r.product_id)
+
+    zero = Decimal("0")
+    result: Dict[Tuple[int, int], Decimal] = {}
+    for tx_id, mids in inputs.materials_by_tx.items():
+        # Số phần mỗi món làm từ nguyên liệu = SL bán - phần lấy từ tồn thành phẩm có sẵn
+        made: Dict[int, Decimal] = {}
+        for pid in sold_by_tx[tx_id]:
+            own_qty = own_fifo.get((tx_id, pid), (zero, zero))[0]
+            made[pid] = max(tx_qty.get((tx_id, pid), zero) - own_qty, zero)
+        for mid in mids:
+            cost = inputs.mat_fifo.get((tx_id, mid), (zero, zero))[1]
+            if cost <= 0:
+                continue
+            weights = {pid: inputs.bom_need.get((pid, mid), zero) * q for pid, q in made.items()}
+            if sum(weights.values()) <= 0:
+                weights = {pid: q for pid, q in made.items() if q > 0} or {pid: Decimal("1") for pid in made}
+            total_w = sum(weights.values())
+            for pid, w in weights.items():
+                if w > 0:
+                    result[(tx_id, pid)] = result.get((tx_id, pid), zero) + cost * w / total_w
+    return result
 
 
 class SalesPurchaseReportMixin(ReportBase):
@@ -58,43 +225,26 @@ class SalesPurchaseReportMixin(ReportBase):
             db, user_id, (r.product_id for r in sale_rows), untracked_sales=(bt == "SERVICE")
         )
 
-        # Tổng SL bán của mỗi (giao dịch, sản phẩm) — chia giá vốn khi 1 giao dịch có nhiều dòng cùng sản phẩm
-        tx_qty: Dict[tuple, Decimal] = {}
-        for r in sale_rows:
-            key = (r.transaction_id, r.product_id)
-            tx_qty[key] = tx_qty.get(key, Decimal("0")) + Decimal(str(r.quantity or 0))
-
         # Món có định mức (BOM): lúc bán kho xuất NGUYÊN LIỆU gắn với giao dịch bán, không xuất thành phẩm.
         # Giá vốn của món = giá vốn FIFO của các phiếu xuất nguyên liệu đó.
-        material_cost = cls._bom_material_costs(db, user_id, sale_rows, tx_qty, fifo)
+        material_cost = cls._bom_material_costs(db, user_id, sale_rows, sale_tx_qty(sale_rows), fifo)
+
+        fallback_price: Dict[int, Decimal] = {}
+
+        def price_of(product_id: int) -> Decimal:
+            if product_id not in fallback_price:
+                fallback_price[product_id] = latest_purchase_price(db, user_id, product_id, end_dt)
+            return fallback_price[product_id]
 
         groups: Dict[tuple, Dict[str, Any]] = {}
-        fallback_price: Dict[int, Decimal] = {}
-        for r in sale_rows:
-            qty = Decimal(str(r.quantity or 0))
+        for r, line_cogs in zip(sale_rows, allocate_line_cogs(sale_rows, fifo, price_of, material_cost)):
             g = groups.setdefault((r.product_id, r.product_name, r.unit), {
                 "qty": Decimal("0"), "revenue": Decimal("0"), "cogs": Decimal("0"),
             })
-            g["qty"] += qty
+            g["qty"] += Decimal(str(r.quantity or 0))
             g["revenue"] += Decimal(str(r.subtotal or 0))
-            if not r.product_id:
+            if line_cogs is None:
                 continue
-
-            key = (r.transaction_id, r.product_id)
-            total_qty = tx_qty[key]
-            share = qty / total_qty if total_qty > 0 else Decimal("0")
-            fifo_qty, fifo_cost = fifo.get(key, (Decimal("0"), Decimal("0")))
-            line_cogs = fifo_cost * share
-            bom_cost = material_cost.get(key)
-            if bom_cost is not None:
-                # Phần làm từ nguyên liệu theo định mức
-                line_cogs += bom_cost * share
-            # Phần bán không qua sổ kho (vd: thành phẩm bán khi tồn = 0) -> giá nhập gần nhất
-            uncovered = max(total_qty - fifo_qty, Decimal("0")) * share
-            if uncovered > 0 and bom_cost is None:
-                if r.product_id not in fallback_price:
-                    fallback_price[r.product_id] = latest_purchase_price(db, user_id, r.product_id, end_dt)
-                line_cogs += uncovered * fallback_price[r.product_id]
             g["cogs"] += line_cogs
             if tx_cogs_out is not None:
                 tx_cogs_out[r.transaction_id] = tx_cogs_out.get(r.transaction_id, Decimal("0")) + line_cogs
@@ -129,75 +279,9 @@ class SalesPurchaseReportMixin(ReportBase):
         tx_qty: Dict[tuple, Decimal],
         own_fifo: Dict[Tuple[int, int], Tuple[Decimal, Decimal]],
     ) -> Dict[Tuple[int, int], Decimal]:
-        """
-        {(transaction_id bán, product_id thành phẩm): giá vốn nguyên liệu đã xuất cho phần thành phẩm đó}.
-
-        Nguyên liệu xuất kho gắn với giao dịch bán (OUT, transaction_id = giao dịch bán) mà không phải chính
-        mặt hàng được bán. Một giao dịch có nhiều món dùng chung nguyên liệu (vd phở + bún cùng thịt bò):
-        chia giá vốn nguyên liệu theo lượng cần theo định mức hiện tại x số phần làm từ nguyên liệu;
-        không có định mức để đối chiếu thì chia đều theo số phần.
-        """
-        sale_tx_ids = {r.transaction_id for r in sale_rows if r.product_id}
-        if not sale_tx_ids:
-            return {}
-        sold_by_tx: Dict[int, Set[int]] = defaultdict(set)
-        for r in sale_rows:
-            if r.product_id:
-                sold_by_tx[r.transaction_id].add(r.product_id)
-
-        out_rows = (
-            db.query(InventoryTransaction.transaction_id, InventoryTransaction.product_id)
-            .filter(
-                InventoryTransaction.user_id == user_id,
-                InventoryTransaction.inventory_type == "OUT",
-                InventoryTransaction.transaction_id.in_(sale_tx_ids),
-            )
-            .distinct()
-            .all()
-        )
-        materials_by_tx: Dict[int, Set[int]] = defaultdict(set)
-        for tx_id, pid in out_rows:
-            if pid not in sold_by_tx[tx_id]:
-                materials_by_tx[tx_id].add(pid)
-        if not materials_by_tx:
-            return {}
-
-        material_ids = {pid for mids in materials_by_tx.values() for pid in mids}
-        mat_fifo = fifo_sale_costs(db, user_id, material_ids)
-
-        finished_ids = {pid for tx_id in materials_by_tx for pid in sold_by_tx[tx_id]}
-        bom_need: Dict[Tuple[int, int], Decimal] = {}
-        for line in (
-            db.query(BillOfMaterial)
-            .filter(
-                BillOfMaterial.user_id == user_id,
-                BillOfMaterial.finished_product_id.in_(finished_ids),
-                BillOfMaterial.material_product_id.in_(material_ids),
-            )
-            .all()
-        ):
-            bom_need[(line.finished_product_id, line.material_product_id)] = Decimal(str(line.quantity_per_unit or 0))
-
-        zero = Decimal("0")
-        result: Dict[Tuple[int, int], Decimal] = {}
-        for tx_id, mids in materials_by_tx.items():
-            # Số phần mỗi món làm từ nguyên liệu = SL bán - phần lấy từ tồn thành phẩm có sẵn
-            made: Dict[int, Decimal] = {}
-            for pid in sold_by_tx[tx_id]:
-                own_qty = own_fifo.get((tx_id, pid), (zero, zero))[0]
-                made[pid] = max(tx_qty.get((tx_id, pid), zero) - own_qty, zero)
-            for mid in mids:
-                cost = mat_fifo.get((tx_id, mid), (zero, zero))[1]
-                if cost <= 0:
-                    continue
-                weights = {pid: bom_need.get((pid, mid), zero) * q for pid, q in made.items()}
-                if sum(weights.values()) <= 0:
-                    weights = {pid: q for pid, q in made.items() if q > 0} or {pid: Decimal("1") for pid in made}
-                total_w = sum(weights.values())
-                for pid, w in weights.items():
-                    if w > 0:
-                        result[(tx_id, pid)] = result.get((tx_id, pid), zero) + cost * w / total_w
-        return result
+        """Giá vốn nguyên liệu của món có định mức, một cửa hàng (cách tính: `compute_bom_costs`)."""
+        inputs = load_bom_inputs(db, {user_id: sale_rows}).get(user_id)
+        return compute_bom_costs(sale_rows, tx_qty, own_fifo, inputs)
 
     @classmethod
     def calculate_cogs(
