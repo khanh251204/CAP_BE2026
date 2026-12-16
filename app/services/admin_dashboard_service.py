@@ -286,7 +286,8 @@ class AdminDashboardService:
         # Đọc tiến độ huấn luyện thực tế từ Data Lake training_registry.json
         from app.services.data_lake_service import DataLakeService
         registry = DataLakeService.load_training_registry()
-        ds_records = len(DataLakeService.approved_voice_ids(registry))
+        from app.services.admin_dataset_service import AdminDatasetService
+        ds_records = len(AdminDatasetService._approved_ids_with_text_and_intent(db, registry))
         trained_count = 0
         ready_count = 0
         for entry in registry.values():

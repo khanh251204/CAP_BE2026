@@ -67,7 +67,10 @@ class AdminDatasetService:
     ) -> Tuple[str, bool, bool]:
         """
         Trả về (primary_data_type, in_feedback_zone, in_dataset_zone):
-        - Tầng 2 (PROCESSED): AI đã xử lý nhưng người dùng KHÔNG xác nhận (hủy, quá hạn, AI thiếu thông tin / lỗi).
+        - Tầng 1 (RAW / Bronze): AI chưa tạo được bản nháp dùng được: thiếu thông tin (giá, tên sản phẩm, số lượng...),
+          tên mơ hồ / đơn vị sai, nói ngoài các nghiệp vụ hỗ trợ, hoặc chưa có transcript lẫn kết quả AI.
+        - Tầng 2 (PROCESSED): AI đã hiểu đủ nhưng người dùng KHÔNG xác nhận (hủy hoặc quá hạn). Lý do khác ngoài danh sách
+          trên rơi vào Bronze (mặc định).
         - Tầng 3 (FEEDBACK): người dùng đã bấm xác nhận (giữ nguyên hoặc có tinh chỉnh) HOẶC Admin đã sửa nhãn
           (transcript/intent/entities).
         - Tầng 4 (DATASET / Gold): CHỈ khi Admin đã duyệt nhãn chuẩn (có nhãn Admin hoặc READY/EXPORTED/TRAINED) và có
@@ -105,12 +108,33 @@ class AdminDatasetService:
             primary = "FEEDBACK"
         elif in_dataset:
             primary = "DATASET"
-        elif record.transcript or record.llm_output:
+        elif AdminDatasetService._is_processed_only(record):
             primary = "PROCESSED"
         else:
             primary = "RAW"
 
         return primary, in_feedback, in_dataset
+
+    # Câu thông báo lưu trong phiên khi người dùng không xác nhận (nhận biết theo nội dung, không đổi DB)
+    _CLOSED_BY_USER_MARKERS = ("quá hạn", "người dùng đã hủy", "người dùng đã huỷ", "người dùng không đồng ý")
+
+    @classmethod
+    def _closed_by_user(cls, error_message: Optional[str]) -> bool:
+        """Phiên bị đóng vì người dùng hủy / không đồng ý / không xác nhận trong 10 phút (không phải lỗi hiểu câu nói)."""
+        msg = str(error_message or "").strip().lower()
+        return any(m in msg for m in cls._CLOSED_BY_USER_MARKERS)
+
+    @classmethod
+    def _is_processed_only(cls, record: Any) -> bool:
+        """
+        AI đã hiểu đủ nhưng chưa thành giao dịch được xác nhận: có transcript / kết quả AI và
+        (phiên chưa đóng thất bại, hoặc đóng vì người dùng hủy / quá hạn). Thất bại vì lý do khác → Bronze.
+        """
+        if not (record.transcript or record.llm_output):
+            return False
+        if str(record.status or "").upper() == "FAILED":
+            return cls._closed_by_user(getattr(record, "error_message", None))
+        return True
 
     @classmethod
     def list_dataset(
@@ -179,7 +203,7 @@ class AdminDatasetService:
 
             if target_type:
                 if target_type == "RAW":
-                    matches = bool(record.audio_path) or classified_type == "RAW"
+                    matches = classified_type == "RAW"
                 elif target_type == "PROCESSED":
                     matches = classified_type == "PROCESSED"
                 elif target_type == "FEEDBACK":
@@ -364,29 +388,50 @@ class AdminDatasetService:
         )
 
     @classmethod
+    def _approved_ids_with_text_and_intent(cls, db: Session, registry: Dict[str, Dict[str, Any]]) -> set:
+        """Mẫu Admin đã duyệt nhãn và đủ transcript + intent (nhãn Admin hoặc dữ liệu gốc của phiên voice)."""
+        ids = DataLakeService.approved_voice_ids(registry)
+        if not ids:
+            return set()
+        rows = (
+            db.query(VoiceRecord.voice_id, VoiceRecord.transcript, VoiceRecord.intent, VoiceRecord.llm_output, Intent.intent_name)
+            .outerjoin(Transaction, Transaction.transaction_id == VoiceRecord.transaction_id)
+            .outerjoin(Intent, Intent.intent_id == Transaction.intent_id)
+            .filter(VoiceRecord.voice_id.in_(ids))
+            .all()
+        )
+        ok = set()
+        for vid, transcript, intent, llm_output, intent_name in rows:
+            meta = registry.get(str(vid)) or {}
+            has_text = bool((meta.get("labeled_transcript") or transcript or "").strip())
+            llm_intent = AdminVoiceAiService._extract_llm_data(llm_output).get("intent")
+            has_intent = bool(meta.get("labeled_intent") or intent or intent_name or llm_intent)
+            if has_text and has_intent:
+                ok.add(int(vid))
+        return ok
+
+    @classmethod
     def get_summary(cls, db: Session) -> AdminDatasetSummaryResponse:
         total = db.query(func.count(VoiceRecord.voice_id)).scalar() or 0
 
-        raw_count = db.query(func.count(VoiceRecord.voice_id)).filter(
-            VoiceRecord.audio_path.isnot(None)
-        ).scalar() or 0
-
-        # Processed / Feedback tính ở dưới (cần hợp các tập id để khớp bộ lọc từng tầng)
-        ai_ids = {
-            int(r[0])
-            for r in db.query(VoiceRecord.voice_id).filter(
-                or_(VoiceRecord.transcript.isnot(None), VoiceRecord.llm_output.isnot(None))
-            ).all()
-        }
+        # Bronze / Processed / Feedback tính ở dưới (cần hợp các tập id để khớp bộ lọc từng tầng)
+        # Một lượt đọc nhẹ các cột cần phân loại; điều kiện giống hệt bộ phân loại ở danh sách.
+        tier_rows = db.query(
+            VoiceRecord.voice_id,
+            VoiceRecord.status,
+            VoiceRecord.error_message,
+            VoiceRecord.transaction_id,
+            VoiceRecord.transcript,
+            VoiceRecord.llm_output,
+        ).all()
         confirmed_ids = {
-            int(r[0])
-            for r in db.query(VoiceRecord.voice_id).filter(
-                or_(
-                    VoiceRecord.status == "SUCCESS",
-                    and_(VoiceRecord.transaction_id.isnot(None), VoiceRecord.status != "FAILED"),
-                )
-            ).all()
+            int(r.voice_id)
+            for r in tier_rows
+            if str(r.status or "").upper() == "SUCCESS"
+            or (r.transaction_id is not None and str(r.status or "").upper() != "FAILED")
         }
+        processed_only_ids = {int(r.voice_id) for r in tier_rows if cls._is_processed_only(r)}
+        all_ids = {int(r.voice_id) for r in tier_rows}
 
         # Intent distribution
         intent_rows = db.query(VoiceRecord.intent, func.count(VoiceRecord.voice_id))\
@@ -424,10 +469,13 @@ class AdminDatasetService:
         corr_count = len(feedback_ids)
 
         # Gold = chỉ mẫu Admin đã duyệt nhãn (người dùng bấm xác nhận chưa đủ)
-        approved_ids = DataLakeService.approved_voice_ids(registry)
+        # Chỉ đếm mẫu có transcript + intent cuối cùng (giống bộ lọc tầng Dataset ở danh sách, để bấm thẻ ra đúng số dòng)
+        approved_ids = cls._approved_ids_with_text_and_intent(db, registry)
         dataset_count = len(approved_ids)
         # Processed = AI đã xử lý nhưng người dùng không xác nhận (hủy / quá hạn / thiếu thông tin)
-        proc_count = len(ai_ids - feedback_ids - approved_ids)
+        proc_count = len(processed_only_ids - feedback_ids - approved_ids)
+        # Bronze = còn lại: AI chưa tạo được bản nháp dùng được (thiếu thông tin, ngoài nghiệp vụ, chưa xử lý được)
+        raw_count = len(all_ids - processed_only_ids - feedback_ids - approved_ids)
 
         # Training status breakdown từ training_registry.json
         training_breakdown: Dict[str, int] = {
