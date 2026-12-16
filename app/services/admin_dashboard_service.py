@@ -105,19 +105,14 @@ class AdminDashboardService:
         stt_latencies_ms: List[float] = []
         nlp_latencies_ms: List[float] = []
 
-        vr_lat_q = db.query(VoiceRecord.processing_time, VoiceRecord.llm_output).filter(
+        vr_lat_q = db.query(VoiceRecord.processing_time, VoiceRecord.llm_output, VoiceRecord.intent).filter(
             VoiceRecord.created_at >= start_dt,
             VoiceRecord.created_at <= end_dt,
         )
         if user_id is not None:
             vr_lat_q = vr_lat_q.filter(VoiceRecord.user_id == user_id)
 
-        for p_time, llm_out in vr_lat_q.all():
-            if p_time is not None and float(p_time) > 0:
-                val = float(p_time)
-                # VoiceRecord.processing_time lưu theo giây (VD: 1.25s); nếu > 100 thì coi là đã ở ms
-                stt_latencies_ms.append(val * 1000.0 if val <= 100.0 else val)
-
+        for p_time, llm_out, rec_intent in vr_lat_q.all():
             # Trích latency_ms từ llm_output.token_usage.calls nếu có
             llm_dict = llm_out if isinstance(llm_out, dict) else None
             if llm_dict is None and isinstance(llm_out, str):
@@ -128,6 +123,20 @@ class AdminDashboardService:
                         llm_dict = parsed
                 except Exception:
                     llm_dict = None
+
+            # STT: ưu tiên số đo riêng của bước STT (_pipeline_timing). Không dùng processing_time cho phiên đã qua AI
+            # vì sau khi phân tích cột này bị ghi đè thành STT + NLP → ô "STT" phình to và "Tổng" bị cộng đôi.
+            timing = llm_dict.get("_pipeline_timing") if isinstance(llm_dict, dict) else None
+            if isinstance(timing, dict) and timing.get("stt_ms") is not None and float(timing["stt_ms"]) > 0:
+                stt_latencies_ms.append(float(timing["stt_ms"]))
+            elif p_time is not None and float(p_time) > 0 and not rec_intent and not timing:
+                # Phiên mới qua STT, chưa phân tích: processing_time đúng là thời gian STT (giây; > 100 thì đã là ms)
+                val = float(p_time)
+                stt_latencies_ms.append(val * 1000.0 if val <= 100.0 else val)
+
+            if isinstance(timing, dict) and timing.get("nlp_ms") is not None and float(timing["nlp_ms"]) > 0:
+                nlp_latencies_ms.append(float(timing["nlp_ms"]))
+                continue
             if isinstance(llm_dict, dict):
                 tu = llm_dict.get("token_usage")
                 if not isinstance(tu, dict):

@@ -179,13 +179,16 @@ def apply_agent_result(
                 # Lưu riêng thời gian STT ban đầu để không bị cộng đúp nếu gọi lại với cùng voice_id
                 prev_llm = v_rec.llm_output if isinstance(v_rec.llm_output, dict) else {}
                 prev_timing = prev_llm.get("_pipeline_timing") if isinstance(prev_llm.get("_pipeline_timing"), dict) else {}
+                # stt_s = None: phiên thu trực tiếp (web) không qua STT HTTP nên không có số STT riêng → để trống, không ghi 0
                 if "stt_s" in prev_timing:
-                    stt_s = float(prev_timing["stt_s"])
-                else:
-                    raw_pt = float(v_rec.processing_time) if v_rec.processing_time is not None else 0.0
+                    stt_s = float(prev_timing["stt_s"]) if prev_timing["stt_s"] is not None else None
+                elif v_rec.processing_time is not None:
+                    raw_pt = float(v_rec.processing_time)
                     stt_s = (raw_pt / 1000.0) if raw_pt > 100.0 else raw_pt
+                else:
+                    stt_s = None
 
-                total_pipeline_s = round(stt_s + nlp_elapsed_s, 3)
+                total_pipeline_s = round((stt_s or 0.0) + nlp_elapsed_s, 3)
                 v_rec.processing_time = total_pipeline_s
 
                 # Cộng dồn token với lần phân tích ở bước STT trước đó (cùng giao dịch)
@@ -193,10 +196,10 @@ def apply_agent_result(
                 merged_llm = merge_usage(v_rec.llm_output, result.get("analysis"))
                 if isinstance(merged_llm, dict):
                     merged_llm["_pipeline_timing"] = {
-                        "stt_s": round(stt_s, 3),
+                        "stt_s": round(stt_s, 3) if stt_s is not None else None,
                         "nlp_s": round(nlp_elapsed_s, 3),
                         "total_s": total_pipeline_s,
-                        "stt_ms": int(round(stt_s * 1000)),
+                        "stt_ms": int(round(stt_s * 1000)) if stt_s is not None else None,
                         "nlp_ms": int(round(nlp_elapsed_s * 1000)),
                         "total_ms": int(round(total_pipeline_s * 1000)),
                     }
