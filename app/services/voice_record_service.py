@@ -139,8 +139,37 @@ def mark_voice_record_rejected(
     return True
 
 
-def apply_agent_result(voice_id: int, user_id: int, result: Dict[str, Any], nlp_elapsed_s: float) -> None:
-    """Ghi kết quả phân tích của AI (ý định, thời gian, token, trạng thái) vào Voice_Record."""
+def create_live_voice_record(user_id: int, transcript: str) -> Optional[int]:
+    """
+    Bản web thu trực tiếp qua WebSocket không có bước STT HTTP nên không có Voice_Record (không có audio).
+    Tạo bản ghi từ câu đã nghe để phiên vẫn được theo dõi (trạng thái, thời gian, Data Lake). Lỗi thì trả None, không chặn luồng chính.
+    """
+    try:
+        from app.configs.database import SessionLocal
+        with SessionLocal() as db:
+            record = create_voice_record(
+                db=db, user_id=user_id, audio_url=None, transcript=(transcript or "").strip() or None,
+                status="PROCESSING",
+            )
+            return record.voice_id
+    except Exception as exc:
+        logger.warning(f"Không tạo được Voice_Record cho phiên thu trực tiếp: {exc}")
+        return None
+
+
+def apply_agent_result(
+    voice_id: int,
+    user_id: int,
+    result: Dict[str, Any],
+    nlp_elapsed_s: float,
+    route_elapsed_s: Optional[float] = None,
+    client_timing: Optional[Dict[str, float]] = None,
+) -> None:
+    """
+    Ghi kết quả phân tích của AI (ý định, thời gian, token, trạng thái) vào Voice_Record.
+    route_elapsed_s: thời gian cả yêu cầu /agent/messages ở server (gồm tạo bản ghi, lưu bản nháp...), không chỉ riêng LLM.
+    client_timing: số đo từ app (ms): mở mic, kết nối, chờ chữ... để thấy phần người dùng thật sự chờ.
+    """
     try:
         from app.configs.database import SessionLocal
         with SessionLocal() as db_session:
@@ -171,6 +200,10 @@ def apply_agent_result(voice_id: int, user_id: int, result: Dict[str, Any], nlp_
                         "nlp_ms": int(round(nlp_elapsed_s * 1000)),
                         "total_ms": int(round(total_pipeline_s * 1000)),
                     }
+                    if route_elapsed_s is not None:
+                        merged_llm["_pipeline_timing"]["route_ms"] = int(round(route_elapsed_s * 1000))
+                    if client_timing:
+                        merged_llm["_pipeline_timing"]["client"] = dict(client_timing)
                 v_rec.llm_output = merged_llm
                 if not v_rec.user_id:
                     v_rec.user_id = user_id

@@ -103,6 +103,7 @@ async def voice_transaction(
     ),
     background_tasks: BackgroundTasks = None,
 ):
+    route_start = time.perf_counter()
     req_method = getattr(request, "input_method", None)
     is_voice = bool(request.voice_id or (req_method and req_method.upper() == "VOICE"))
     _ensure_capture_access(current_user_id, mode="voice" if is_voice else "manual")
@@ -121,12 +122,24 @@ async def voice_transaction(
             if not request.voice_id
             else None
         )
+        # Bản web thu trực tiếp (WebSocket) không có voice_id: tạo Voice_Record song song với AI để không làm chậm
+        live_record_task = None
+        if is_voice and not request.voice_id and (request.text or "").strip():
+            from app.services.voice_record_service import create_live_voice_record
+            live_record_task = asyncio.create_task(
+                asyncio.to_thread(create_live_voice_record, current_user_id, request.text)
+            )
         nlp_start = time.perf_counter()
         result = await transaction_agent.run(
             user_id=current_user_id,
             text=request.text
         )
         nlp_elapsed_s = time.perf_counter() - nlp_start
+        new_live_voice_id = None
+        if live_record_task is not None:
+            new_live_voice_id = await live_record_task
+            if new_live_voice_id:
+                request.voice_id = new_live_voice_id  # từ đây đi như luồng có file ghi âm (lưu bản nháp, gắn giao dịch khi xác nhận)
 
         input_method_val = "VOICE" if is_voice else "MANUAL"
 
@@ -154,7 +167,8 @@ async def voice_transaction(
         if request.voice_id:
             # Chạy sau khi đã trả kết quả (đúng thứ tự thêm), người dùng không phải chờ ghi DB
             background_tasks.add_task(
-                apply_agent_result, request.voice_id, current_user_id, result, nlp_elapsed_s
+                apply_agent_result, request.voice_id, current_user_id, result, nlp_elapsed_s,
+                time.perf_counter() - route_start, request.client_timing,
             )
 
         # Ghi SystemLog (step=LLM) đo token & độ trễ của mỗi giao dịch AI (chạy nền, không làm chậm response)
@@ -273,6 +287,9 @@ async def voice_transaction(
                     "input_method": input_method_val,
                 },
             )
+
+        if new_live_voice_id and isinstance(result, dict):
+            result["voice_id"] = new_live_voice_id  # app dùng lại khi "Tinh chỉnh" để không tạo thêm bản ghi
 
         return result
 

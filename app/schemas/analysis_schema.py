@@ -1,5 +1,5 @@
-from pydantic import BaseModel, Field
-from typing import Optional, List
+from pydantic import BaseModel, Field, field_validator
+from typing import Dict, Optional, List
 
 
 class AnalysisRequest(BaseModel):
@@ -7,6 +7,27 @@ class AnalysisRequest(BaseModel):
     session_id: Optional[str] = Field(None, description="ID phiên làm việc nếu có")
     voice_id: Optional[int] = Field(None, description="ID bản ghi Voice_Record từ bước STT")
     input_method: Optional[str] = Field(None, description="Phương thức nhập: VOICE hoặc MANUAL")
+    client_timing: Optional[Dict[str, float]] = Field(
+        None,
+        description="Thời gian đo ở app (ms): start_ms, ws_connect_ms, mic_ms, stop_to_text_ms, stt_roundtrip_ms...",
+    )
+
+    @field_validator("client_timing", mode="before")
+    @classmethod
+    def _clean_client_timing(cls, value):
+        """Chỉ giữ số hợp lệ, tối đa 12 khóa, giới hạn 0..10 phút để số đo bất thường không làm hỏng thống kê."""
+        if not isinstance(value, dict):
+            return None
+        out = {}
+        for key, val in list(value.items())[:12]:
+            try:
+                num = float(val)
+            except (TypeError, ValueError):
+                continue
+            if num != num or num < 0 or num > 600_000:
+                continue
+            out[str(key)[:40]] = round(num, 1)
+        return out or None
 
 
 class FormDraftItem(BaseModel):
