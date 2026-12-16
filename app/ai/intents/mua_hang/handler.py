@@ -1,7 +1,13 @@
 import asyncio
 from typing import Any
 
-from app.ai.intents.new_product_draft import new_product_note, prepare_new_product, user_units_hint
+from app.ai.intents.new_product_draft import (
+    ASK_SALE_PRICE_KEY,
+    SALE_PRICES_KEY,
+    new_product_note,
+    prepare_new_product,
+    user_units_hint,
+)
 from app.ai.mcp.client import call_mcp_tool, normalize_mcp_result
 from app.configs.database import get_db_session
 from app.ai.intents.missing_info import ambiguous_partner
@@ -97,6 +103,9 @@ class MuaHangHandler:
         if stock_result.get("success"):
             product = stock_result
         elif stock_result.get("status") == "product_not_found":
+            queue = entities.get(SALE_PRICES_KEY) or []
+            if queue and entities.get("sale_price") is None:
+                entities = {**entities, "sale_price": queue[0]}
             prepared = prepare_new_product(
                 FLOW_PURCHASE, intent, user_id, product_name, entities,
                 business_type or stock_result.get("business_type"),
@@ -299,6 +308,7 @@ class MuaHangHandler:
         raw_items = entities.get("items") or []
         resolved_items: list[dict[str, Any]] = []
         new_products: list[dict[str, Any]] = []
+        sale_queue = list(entities.get(SALE_PRICES_KEY) or [])
 
         for idx, raw_it in enumerate(raw_items):
             it = dict(raw_it)
@@ -341,6 +351,10 @@ class MuaHangHandler:
             if stock_result.get("success"):
                 product = stock_result
             elif stock_result.get("status") == "product_not_found":
+                if entities.get(ASK_SALE_PRICE_KEY):
+                    it[ASK_SALE_PRICE_KEY] = True
+                if it.get("sale_price") is None and sale_queue:
+                    it["sale_price"] = sale_queue.pop(0)  # mỗi sản phẩm mới dùng lần lượt một giá bán
                 prepared = prepare_new_product(
                     FLOW_PURCHASE, intent, user_id, product_name, it,
                     business_type or stock_result.get("business_type"),

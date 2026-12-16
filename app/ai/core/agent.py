@@ -5,6 +5,7 @@ from functools import lru_cache
 from typing import Any, Optional
 
 from app.ai.core.router import IntentRouter
+from app.ai.intents.new_product_draft import ASK_SALE_PRICE_KEY, SALE_PRICES_KEY, split_sale_price_phrases
 from app.services.ai_feature_service import UserAIConfig, get_user_ai_config, locked_intent_message
 from app.ai.intents.missing_info import (
     drop_unspoken_price,
@@ -116,6 +117,10 @@ class Agent:
                 "message": "Tài khoản chưa được kích hoạt chức năng trợ lý AI. Vui lòng nâng cấp gói hoặc liên hệ quản trị viên.",
             }
 
+        # 1c. Giá bán do app điền ở bước "Còn thiếu: Giá bán" (cụm "giá bán 150000 đồng"): tách khỏi câu trước khi gửi LLM
+        # để không bị nhầm với giá nhập, rồi gắn lại vào entities sau khi LLM phân tích.
+        text, sale_prices = split_sale_price_phrases(text)
+
         # 2. Normalization RAG (Kiến trúc mới nhất)
         knowledge = ""
         input_to_model = text
@@ -147,6 +152,13 @@ class Agent:
                 input_to_model,
                 knowledge
             )
+
+        if isinstance(analysis, dict) and analysis.get("intent") in ("mua_hang", "nhap_hang"):
+            ents = dict(analysis.get("entities") or {})
+            ents[ASK_SALE_PRICE_KEY] = True  # nhập bằng giọng nói / câu chữ: sản phẩm mới phải có giá bán
+            if sale_prices:
+                ents[SALE_PRICES_KEY] = sale_prices
+            analysis = {**analysis, "entities": ents}
 
         return await self._handle_analysis(user_id, text, input_to_model, analysis, ai_config=ai_config)
 

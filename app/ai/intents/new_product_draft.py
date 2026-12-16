@@ -6,7 +6,8 @@ Dùng chung cho ban_hang, mua_hang, nhap_hang, nhap_kho:
 - Hỏi lại thông tin còn thiếu (giá, đơn vị) thay vì tạo sản phẩm thiếu dữ liệu.
 - Trả về spec để handler đính kèm vào payload["new_product"]; sản phẩm chỉ thật sự được tạo khi xác nhận.
 """
-from typing import Any, Dict, Optional
+import re
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.services.new_product_service import (
     FLOW_PURCHASE,
@@ -24,6 +25,31 @@ PRICE_LABEL = {
 }
 
 SERVICE_DEFAULT_UNIT = "lần"
+
+# Cờ nội bộ do agent gắn khi nhập bằng giọng nói / câu chữ: nhập hàng sản phẩm MỚI phải có giá bán
+ASK_SALE_PRICE_KEY = "_ask_sale_price"
+SALE_PRICES_KEY = "sale_prices"
+
+
+_SALE_PRICE_PHRASE = re.compile(r"[,;.\s]*giá\s+bán\s+(\d[\d.,]*)\s*(?:đồng|đ)\b[.,;\s]*", re.IGNORECASE)
+
+
+def split_sale_price_phrases(text: str) -> Tuple[str, List[float]]:
+    """
+    Tách cụm "giá bán 150000 đồng" mà app ghép vào câu khi người dùng điền ô "Giá bán".
+    Trả về (câu đã bỏ cụm, danh sách giá bán theo thứ tự). Bỏ cụm khỏi câu để LLM không nhầm với giá nhập.
+    """
+    prices: List[float] = []
+
+    def _take(m: "re.Match[str]") -> str:
+        digits = re.sub(r"[^0-9]", "", m.group(1))
+        if digits:
+            prices.append(float(digits))
+        return " "
+
+    cleaned = _SALE_PRICE_PHRASE.sub(_take, text or "")
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;")
+    return (cleaned if prices else (text or "")), prices
 
 
 def _positive(value: Any) -> bool:
@@ -94,6 +120,13 @@ def prepare_new_product(
 
     price = entities.get("price") if entities.get("price") is not None else entities.get("unit_price")
     unit = entities.get("unit")
+    sale_price = entities.get("sale_price")
+    # Nhập hàng (giọng nói): sản phẩm mới bán lại phải có giá bán; nguyên liệu (quán/xưởng) không bán trực tiếp nên bỏ qua
+    need_sale_price = (
+        flow == FLOW_PURCHASE
+        and bool(entities.get(ASK_SALE_PRICE_KEY))
+        and default_product_type(flow, business_type) != "RAW_MATERIAL"
+    )
     is_service = str(business_type or "").strip().upper() == "SERVICE"
     if is_service and not unit:
         unit = SERVICE_DEFAULT_UNIT  # "Cắt tóc 80k": dịch vụ tính theo lần, không hỏi lại đơn vị
@@ -101,12 +134,16 @@ def prepare_new_product(
     # Nhập hàng / bán hàng cần giá để tính tiền; nhập kho đơn thuần thì giá bán có thể bổ sung sau
     if flow in (FLOW_PURCHASE, FLOW_SALE) and not _positive(price):
         missing.append("price")
+    if need_sale_price and not _positive(sale_price):
+        missing.append("sale_price")
     if not unit:
         missing.append("unit")
     if missing:
         asks = []
         if "price" in missing:
             asks.append(PRICE_LABEL[flow])
+        if "sale_price" in missing:
+            asks.append("giá bán")
         if "unit" in missing:
             asks.append(f"đơn vị tính (các đơn vị bạn đang dùng: {user_units_hint(user_id)})")
         return {"response": {
@@ -123,7 +160,7 @@ def prepare_new_product(
         product_name,
         unit,
         # Nhập hàng: giá người dùng nói là GIÁ NHẬP, không dùng làm giá bán của sản phẩm
-        sale_price=None if flow == FLOW_PURCHASE else price,
+        sale_price=(sale_price if need_sale_price else None) if flow == FLOW_PURCHASE else price,
         product_type=default_product_type(flow, business_type),
         price_from_item=(flow == FLOW_SALE),
     )
