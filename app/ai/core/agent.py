@@ -1,6 +1,7 @@
 import asyncio
 import importlib
 import inspect
+import time
 from functools import lru_cache
 from typing import Any, Optional
 
@@ -105,8 +106,27 @@ class Agent:
                     "payload": pending["payload"]
                 }
 
+        # Đo từng bước (ms) + số truy vấn DB để biết chậm ở đâu; lưu vào _pipeline_timing.steps
+        from app.utils import db_timing
+        db_stats, db_token = db_timing.start()
+        try:
+            result = await self._run_measured(user_id, text, db_stats)
+        finally:
+            db_timing.stop(db_token)
+        return result
+
+    async def _run_measured(self, user_id: int, text: str, db_stats: dict) -> dict:
+        t_start = time.perf_counter()
+        steps: dict = {}
+
+        def _mark(name: str, since: float) -> float:
+            now = time.perf_counter()
+            steps[name] = round((now - since) * 1000.0, 1)
+            return now
+
         # 1b. Kiểm tra gói tính năng AI của tài khoản (cache RAM 30s; offload sang thread nếu miss cache)
         ai_config = await asyncio.to_thread(get_user_ai_config, user_id)
+        t = _mark("config_ms", t_start)
         if ai_config.is_ai_locked:
             return {
                 "success": False,
@@ -136,6 +156,8 @@ class Agent:
             except AttributeError:
                 # Dự phòng nếu self.rag là phiên bản quá cũ chưa có hàm normalize
                 pass
+        t = _mark("normalize_ms", t)
+        db_before_llm = dict(db_stats)
 
         # 3. LLM Analysis (truyền system_prompt rút gọn theo gói của user nếu có giới hạn)
         pruned_prompt = ai_config.build_system_prompt()
@@ -153,6 +175,8 @@ class Agent:
                 knowledge
             )
 
+        t = _mark("llm_ms", t)
+
         if isinstance(analysis, dict) and analysis.get("intent") in ("mua_hang", "nhap_hang"):
             ents = dict(analysis.get("entities") or {})
             ents[ASK_SALE_PRICE_KEY] = True  # nhập bằng giọng nói / câu chữ: sản phẩm mới phải có giá bán
@@ -160,7 +184,15 @@ class Agent:
                 ents[SALE_PRICES_KEY] = sale_prices
             analysis = {**analysis, "entities": ents}
 
-        return await self._handle_analysis(user_id, text, input_to_model, analysis, ai_config=ai_config)
+        result = await self._handle_analysis(user_id, text, input_to_model, analysis, ai_config=ai_config)
+        _mark("handler_ms", t)
+        steps["total_ms"] = round((time.perf_counter() - t_start) * 1000.0, 1)
+        steps["db_queries"] = db_stats["db_queries"]
+        steps["db_ms"] = round(db_stats["db_ms"], 1)
+        steps["db_queries_before_llm"] = db_before_llm["db_queries"]
+        if isinstance(result, dict):
+            result["_timing"] = steps  # route lấy ra (pop) để lưu, không trả về app
+        return result
 
     async def run_structured(
         self,

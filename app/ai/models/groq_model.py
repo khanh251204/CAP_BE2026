@@ -90,10 +90,21 @@ class GroqModel(ModelProvider):
             latency_ms = (time.perf_counter() - start_time) * 1000.0
             error_msg = str(e)
 
+        # Số key đã thử / thời gian chờ hạn mức của lần gọi này (để biết lần chậm vì đâu)
+        transport = None
+        try:
+            from app.ai.llm.groq_client_pool import last_call_stats
+            st = last_call_stats()
+            if st and (st.get("key_attempts", 0) > 1 or st.get("rate_wait_ms") or st.get("errors")):
+                transport = st
+        except Exception:
+            transport = None
+
         return {
             "prediction": prediction,
             "latency_ms": round(latency_ms, 2),
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
-            "error": error_msg
+            "error": error_msg,
+            "transport": transport,
         }

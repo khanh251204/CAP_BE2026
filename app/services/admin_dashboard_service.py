@@ -112,6 +112,7 @@ class AdminDashboardService:
         if user_id is not None:
             vr_lat_q = vr_lat_q.filter(VoiceRecord.user_id == user_id)
 
+        nlp_by_model: Dict[str, List[float]] = {}
         for p_time, llm_out, rec_intent in vr_lat_q.all():
             # Trích latency_ms từ llm_output.token_usage.calls nếu có
             llm_dict = llm_out if isinstance(llm_out, dict) else None
@@ -134,8 +135,18 @@ class AdminDashboardService:
                 val = float(p_time)
                 stt_latencies_ms.append(val * 1000.0 if val <= 100.0 else val)
 
+            # Model của lần phân tích cuối (để tách thời gian theo model: 4B / 9B / 27B rất khác nhau)
+            rec_model = None
+            if isinstance(llm_dict, dict):
+                tu_m = llm_dict.get("token_usage") if isinstance(llm_dict.get("token_usage"), dict) else None
+                calls_m = tu_m.get("calls") if isinstance(tu_m, dict) else None
+                if isinstance(calls_m, list) and calls_m and isinstance(calls_m[-1], dict):
+                    rec_model = calls_m[-1].get("model")
+                rec_model = rec_model or llm_dict.get("model")
+
             if isinstance(timing, dict) and timing.get("nlp_ms") is not None and float(timing["nlp_ms"]) > 0:
                 nlp_latencies_ms.append(float(timing["nlp_ms"]))
+                nlp_by_model.setdefault(str(rec_model or "Không rõ"), []).append(float(timing["nlp_ms"]))
                 continue
             if isinstance(llm_dict, dict):
                 tu = llm_dict.get("token_usage")
@@ -198,6 +209,7 @@ class AdminDashboardService:
             "avg_total_ms": avg_total_ms,
             "stt_samples": len(stt_latencies_ms),
             "nlp_samples": len(nlp_latencies_ms),
+            "latency_by_model": cls._latency_by_model(nlp_by_model),
         }
 
         # Voice processing trend (Group by ngày)
@@ -384,6 +396,52 @@ class AdminDashboardService:
     # ========================================
     # Backward Compatibility Methods
     # ========================================
+    @staticmethod
+    def _active_model_name() -> str:
+        """Tên model đang chạy theo cách ghi trong token_usage (đổi alias như GroqService: "qwen" → qwen/qwen3.8-27b)."""
+        import os
+        try:
+            from app.configs.settings import settings
+            raw = (getattr(settings, "ACTIVE_AI_MODEL", None) or os.getenv("ACTIVE_AI_MODEL") or "qwen").strip()
+        except Exception:
+            raw = (os.getenv("ACTIVE_AI_MODEL") or "qwen").strip()
+        key = raw.lower()
+        try:
+            from app.ai.llm.groq_service import _GROQ_ALIASES
+            if key in _GROQ_ALIASES:
+                return _GROQ_ALIASES[key].lower()
+        except Exception:
+            pass
+        if key == "vllm":
+            return (os.getenv("VLLM_MODEL") or "").strip().lower()
+        if key.startswith(("vllm:", "local:")):
+            return key.split(":", 1)[1].strip()
+        return key
+
+    @staticmethod
+    def _latency_by_model(nlp_by_model: Dict[str, List[float]]) -> List[Dict[str, Any]]:
+        """Thời gian NLP theo từng model (TB, trung vị, p95), model đang chạy (ACTIVE_AI_MODEL) đánh dấu is_active."""
+        active_name = AdminDashboardService._active_model_name()
+        out: List[Dict[str, Any]] = []
+        for model, vals in nlp_by_model.items():
+            vals = sorted(vals)
+            n = len(vals)
+            if not n:
+                continue
+            mid = n // 2
+            median = vals[mid] if n % 2 else (vals[mid - 1] + vals[mid]) / 2.0
+            p95 = vals[max(0, -(-95 * n // 100) - 1)]
+            out.append({
+                "model": model,
+                "samples": n,
+                "avg_nlp_ms": round(sum(vals) / n, 1),
+                "p50_nlp_ms": round(median, 1),
+                "p95_nlp_ms": round(p95, 1),
+                "is_active": bool(active_name) and model.lower() == active_name,
+            })
+        out.sort(key=lambda r: (not r["is_active"], -r["samples"]))
+        return out
+
     @classmethod
     def get_summary(cls, db: Session, period_type: Optional[str] = None, from_date: Optional[str] = None, to_date: Optional[str] = None, user_id: Optional[int] = None) -> Dict[str, Any]:
         return cls.get_dashboard(db=db, period_type=period_type, from_date=from_date, to_date=to_date, user_id=user_id)

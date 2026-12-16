@@ -16,8 +16,14 @@ def _to_int(value: Any) -> Optional[int]:
         return None
 
 
-def build_usage(model: Optional[str], input_tokens: Any, output_tokens: Any, latency_ms: Any = None) -> Dict[str, Any]:
-    """token_usage cho MỘT lần gọi LLM."""
+def build_usage(
+    model: Optional[str],
+    input_tokens: Any,
+    output_tokens: Any,
+    latency_ms: Any = None,
+    transport: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """token_usage cho MỘT lần gọi LLM. transport: số key đã thử / chờ hạn mức / lỗi (chỉ có khi không suôn sẻ)."""
     i, o = _to_int(input_tokens), _to_int(output_tokens)
     call = {
         "model": model,
@@ -27,6 +33,8 @@ def build_usage(model: Optional[str], input_tokens: Any, output_tokens: Any, lat
         "latency_ms": latency_ms,
         "at": datetime.now().isoformat(timespec="seconds"),
     }
+    if transport:
+        call["transport"] = transport
     return {
         "input_tokens": i,
         "output_tokens": o,

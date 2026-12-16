@@ -33,6 +33,11 @@ engine = create_engine(
 )
 
 
+# Đếm truy vấn / thời gian DB trong Agent.run (chỉ đếm khi đang đo, không ảnh hưởng chỗ khác)
+from app.utils.db_timing import install as _install_db_timing  # noqa: E402
+_install_db_timing(engine)
+
+
 @event.listens_for(engine, "checkin")
 def _mark_connection_last_used(dbapi_connection, connection_record):
     connection_record.info["last_used"] = time.monotonic()

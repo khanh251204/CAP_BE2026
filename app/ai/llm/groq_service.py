@@ -209,6 +209,7 @@ class GroqService:
             benchmark_result.get("input_tokens"),
             benchmark_result.get("output_tokens"),
             benchmark_result.get("latency_ms"),
+            benchmark_result.get("transport"),
         )
 
         return parsed

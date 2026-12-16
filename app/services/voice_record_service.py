@@ -164,6 +164,7 @@ def apply_agent_result(
     nlp_elapsed_s: float,
     route_elapsed_s: Optional[float] = None,
     client_timing: Optional[Dict[str, float]] = None,
+    agent_steps: Optional[Dict[str, Any]] = None,
 ) -> None:
     """
     Ghi kết quả phân tích của AI (ý định, thời gian, token, trạng thái) vào Voice_Record.
@@ -207,6 +208,9 @@ def apply_agent_result(
                         merged_llm["_pipeline_timing"]["route_ms"] = int(round(route_elapsed_s * 1000))
                     if client_timing:
                         merged_llm["_pipeline_timing"]["client"] = dict(client_timing)
+                    if agent_steps:
+                        # config / normalize / llm / handler (ms), số truy vấn + thời gian DB, phần trước Agent.run
+                        merged_llm["_pipeline_timing"]["steps"] = dict(agent_steps)
                 v_rec.llm_output = merged_llm
                 if not v_rec.user_id:
                     v_rec.user_id = user_id

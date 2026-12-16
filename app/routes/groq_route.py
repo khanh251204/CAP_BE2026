@@ -135,6 +135,10 @@ async def voice_transaction(
             text=request.text
         )
         nlp_elapsed_s = time.perf_counter() - nlp_start
+        # Số đo từng bước trong Agent.run: lấy ra để lưu, không trả về app
+        agent_steps = result.pop("_timing", None) if isinstance(result, dict) else None
+        if isinstance(agent_steps, dict):
+            agent_steps["pre_agent_ms"] = round((nlp_start - route_start) * 1000.0, 1)
         new_live_voice_id = None
         if live_record_task is not None:
             new_live_voice_id = await live_record_task
@@ -168,7 +172,7 @@ async def voice_transaction(
             # Chạy sau khi đã trả kết quả (đúng thứ tự thêm), người dùng không phải chờ ghi DB
             background_tasks.add_task(
                 apply_agent_result, request.voice_id, current_user_id, result, nlp_elapsed_s,
-                time.perf_counter() - route_start, request.client_timing,
+                time.perf_counter() - route_start, request.client_timing, agent_steps,
             )
 
         # Ghi SystemLog (step=LLM) đo token & độ trễ của mỗi giao dịch AI (chạy nền, không làm chậm response)
@@ -208,6 +212,8 @@ async def voice_transaction(
                             "token_usage": tok_usage,
                             "voice_id": request.voice_id,
                             "input_method": input_method_val,
+                            "steps": agent_steps,
+                            "transport": last_call.get("transport"),
                         },
                         user_id=current_user_id,
                         status_code=200,

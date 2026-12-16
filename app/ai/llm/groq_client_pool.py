@@ -36,6 +36,46 @@ logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
+# Số đo của lần gọi gần nhất trên từng thread (số key đã thử, thời gian chờ hạn mức, lỗi gặp phải).
+# Model đọc ngay sau call() để lưu vào token_usage → biết lần nào chậm vì đổi key / hết hạn mức / timeout.
+_call_stats = threading.local()
+
+
+def last_call_stats() -> dict:
+    """Số đo lần gọi Groq gần nhất của thread hiện tại (rỗng nếu chưa gọi)."""
+    return dict(getattr(_call_stats, "value", None) or {})
+
+
+def _error_kind(error: Exception) -> str:
+    if is_rate_limit_error(error):
+        return "rate_limit"
+    name = type(error).__name__
+    if "Timeout" in name:
+        return "timeout"
+    if isinstance(error, APIConnectionError):
+        return "connection"
+    status = getattr(error, "status_code", None)
+    return f"http_{status}" if status else name
+
+
+def _log_failover(message: str, detail: dict) -> None:
+    """
+    Ghi vào system_logs (step LLM, WARNING) để Admin thấy. log_event ghi DB đồng bộ nên chạy ở thread riêng:
+    không làm chậm thêm lần gọi AI đang lỗi, không lệch thời gian chờ hạn mức, không bị đếm vào số truy vấn DB.
+    """
+    def _write() -> None:
+        try:
+            from app.services.system_log_service import log_event
+            log_event(level="WARNING", step="LLM", message=message, detail=detail,
+                      duration_ms=detail.get("elapsed_ms"))
+        except Exception:
+            pass
+
+    try:
+        threading.Thread(target=_write, name="groq-failover-log", daemon=True).start()
+    except Exception:
+        pass
+
 # Thời gian tạm bỏ qua một key sau khi nó lỗi (tối thiểu) khi Groq không nói rõ bao lâu
 COOLDOWN_SECONDS = 60
 # 429 có kèm thời gian chờ (hạn mức token/phút): bỏ qua key đúng thời gian Groq báo, tối thiểu chừng này
@@ -204,11 +244,16 @@ class GroqFailoverClient:
         """
         self._reload_if_env_changed()
         last_error: Optional[Exception] = None
+        started = time.perf_counter()
+        stats = {"key_attempts": 0, "rate_wait_ms": 0.0, "errors": []}
+        _call_stats.value = stats
 
         for round_no in range(2):
             order = self._ordered_indexes()
             all_rate_limited = True
             for attempt, index in enumerate(order):
+                stats["key_attempts"] += 1
+                attempt_start = time.perf_counter()
                 try:
                     result = fn(self._clients[index])
                     self._mark_ok(index)
@@ -223,6 +268,16 @@ class GroqFailoverClient:
                     cooldown = _retry_after_seconds(error)
                     self._mark_failed(index, cooldown)
                     status = getattr(error, "status_code", type(error).__name__)
+                    kind = _error_kind(error)
+                    attempt_ms = round((time.perf_counter() - attempt_start) * 1000.0, 1)
+                    stats["errors"].append({"key": index + 1, "kind": kind, "ms": attempt_ms})
+                    _log_failover(
+                        f"Groq key #{index + 1} lỗi ({kind}) sau {attempt_ms:.0f} ms, nghỉ {cooldown:.0f}s"
+                        + (" → đổi key" if attempt + 1 < len(order) else " → đã thử hết key"),
+                        {"key": index + 1, "kind": kind, "status": str(status), "attempt_ms": attempt_ms,
+                         "cooldown_s": round(cooldown, 1), "keys_total": len(order), "round": round_no,
+                         "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 1)},
+                    )
                     if attempt + 1 < len(order):
                         logger.warning(
                             f"[Groq] Key #{index + 1} lỗi ({status}), tạm nghỉ {cooldown:.0f}s, "
@@ -236,6 +291,12 @@ class GroqFailoverClient:
                 wait = self.seconds_until_available()
                 if 0 < wait <= _max_wait_seconds():
                     logger.warning(f"[Groq] Tất cả key đang hết hạn mức, chờ {wait:.1f}s rồi thử lại")
+                    stats["rate_wait_ms"] += round(wait * 1000.0, 1)
+                    _log_failover(
+                        f"Groq: tất cả {len(order)} key hết hạn mức, chờ {wait:.1f}s rồi thử lại",
+                        {"kind": "rate_limit_wait", "wait_s": round(wait, 1), "keys_total": len(order),
+                         "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 1)},
+                    )
                     time.sleep(wait)
                     continue
             break

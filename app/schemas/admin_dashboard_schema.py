@@ -39,6 +39,10 @@ class AdminVoiceProcessingSummary(BaseModel):
     avg_total_ms: Optional[float] = Field(None, description="Tổng thời gian xử lý giao dịch trung bình STT + NLP (ms)")
     stt_samples: int = Field(0, description="Số mẫu đo độ trễ STT")
     nlp_samples: int = Field(0, description="Số mẫu đo độ trễ NLP/LLM")
+    latency_by_model: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        description="Thời gian NLP theo model: model, samples, avg/p50/p95_nlp_ms, is_active (model đang chạy)",
+    )
 
 
 class AdminVoiceProcessingTrendItem(BaseModel):
