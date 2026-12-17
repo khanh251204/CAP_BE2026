@@ -17,7 +17,7 @@ from app.models.product_model import Product
 from app.models.product_unit_model import ProductUnit
 from app.services.sales_policy import is_unit_valid, unit_ratio, unit_key
 
-MAX_FACTOR_DECIMALS = 4
+MAX_FACTOR_DECIMALS = 8
 
 
 def units_by_product(db: Session, user_id: int, product_ids: Iterable[int]) -> Dict[int, List[Dict[str, Any]]]:
