@@ -165,11 +165,13 @@ def login_controller(
 def google_login_controller(
     request: GoogleLoginRequest,
     response: Response,
-    db: Session
+    db: Session,
+    client: dict | None = None
 ):
     result = google_login(
         db=db,
-        data=request
+        data=request,
+        client=client
     )
 
     set_session_cookie(

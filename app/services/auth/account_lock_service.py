@@ -41,7 +41,13 @@ def client_info(request) -> dict:
         return {}
     forwarded = request.headers.get("x-forwarded-for", "")
     ip = forwarded.split(",")[0].strip() or (request.client.host if request.client else None)
-    return {"ip_address": ip, "user_agent": (request.headers.get("user-agent") or "")[:255] or None}
+    return {
+        "ip_address": ip,
+        "user_agent": (request.headers.get("user-agent") or "")[:255] or None,
+        # App mobile gửi mã thiết bị cố định để phát hiện đăng nhập từ thiết bị mới
+        "device_id": (request.headers.get("x-device-id") or "")[:100] or None,
+        "device_name": (request.headers.get("x-device-name") or "")[:100] or None,
+    }
 
 
 def record_lock_event(

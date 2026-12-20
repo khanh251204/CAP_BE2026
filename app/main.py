@@ -22,6 +22,7 @@ from app.services.notification_cleanup_service import NotificationCleanupSchedul
 from app.services.token_cleanup_service import TokenCleanupScheduler
 from app.services.data_retention_service import DataRetentionScheduler
 from app.services.inactivity_reminder_service import InactivityReminderScheduler
+from app.services.debt_reminder_service import DebtReminderScheduler
 from app.services.ai_subscription_email_service import AiSubscriptionReminderScheduler
 from app.services.voice_record_service import PendingVoiceCleanupScheduler
 
@@ -117,6 +118,12 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.error(f"[InactivityReminderScheduler] Start error: {e}")
 
+    # 6b. Nhắc công nợ quá hạn (mỗi ngày 1 lần, 9h–20h giờ VN; tắt bằng DEBT_REMINDER_ENABLED=false)
+    try:
+        DebtReminderScheduler.start()
+    except Exception as e:
+        logger.error(f"[DebtReminderScheduler] Start error: {e}")
+
     # 7. Khởi động AI Subscription Expiry Reminder Scheduler (nhắc email trước khi gói AI hết hạn 3 ngày)
     try:
         AiSubscriptionReminderScheduler.start()
@@ -155,6 +162,11 @@ async def lifespan(app: FastAPI):
 
     try:
         InactivityReminderScheduler.stop()
+    except Exception:
+        pass
+
+    try:
+        DebtReminderScheduler.stop()
     except Exception:
         pass
 
