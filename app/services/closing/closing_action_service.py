@@ -19,8 +19,10 @@ from app.services.closing.closing_email_service import ClosingEmailService
 from app.services.closing.closing_guard import (
     assert_can_reopen,
     assert_no_reopened_children,
+    period_label,
     period_params_of,
 )
+from app.utils.vn_format import vnd
 
 logger = logging.getLogger(__name__)
 
@@ -261,8 +263,11 @@ class ClosingActionService:
             closing_time_str = datetime.now().strftime("%H:%M - %d/%m/%Y")
             NotificationService.create_notification({
                 "userId": str(user_id),
-                "title": f"Chốt sổ kỳ {p_type} thành công 🎉",
-                "description": f"Sổ tài chính kỳ {p_type} ({p_start} đến {p_end}) đã được chốt hoàn tất lúc {closing_time_str}. Doanh thu: {int(summary['total_sales']):,}đ.",
+                "title": f"Chốt sổ {period_label(closing_period)} thành công 🎉",
+                "description": (
+                    f"Sổ tài chính {period_label(closing_period)} đã được chốt lúc {closing_time_str}. "
+                    f"Doanh thu: {vnd(summary['total_sales'])}. Lợi nhuận: {vnd(summary.get('profit'))}."
+                ),
                 "notificationType": "CLOSING",
                 "icon": "lock-clock",
                 "iconColor": "#FFFFFF",

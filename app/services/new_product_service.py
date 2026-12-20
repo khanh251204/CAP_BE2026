@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.models.product_model import Product
 from app.services.duplicate_guard import clean_name, find_duplicate_product, lock_user_scope
+from app.utils.vn_format import vnd
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +87,7 @@ def describe(spec: Dict[str, Any]) -> str:
     """Mô tả ngắn để chèn vào câu xác nhận / thông báo."""
     label = spec.get("label") or PRODUCT_TYPE_LABEL.get(spec.get("product_type"), "sản phẩm")
     price = spec.get("unit_price")
-    price_text = f", giá {price:,.0f}đ/{spec.get('default_unit') or ''}" if price else ", chưa có giá bán"
+    price_text = f", giá {vnd(price)}/{spec.get('default_unit') or ''}" if price else ", chưa có giá bán"
     return f"'{spec['product_name']}' ({label}{price_text})"
 
 
