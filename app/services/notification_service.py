@@ -33,22 +33,22 @@ class NotificationService:
             data
         )
         # Tự động đẩy Push Notification qua FCM tới điện thoại của User
+        # (gửi "ALL" — thông báo hệ thống / bảo trì — thì đẩy tới mọi thiết bị đã đăng ký)
         try:
             target_user = data.get("userId")
             notif_type = str(data.get("notificationType") or "").upper()
-            if target_user and str(target_user).upper() != "ALL" and notif_type not in IN_APP_ONLY_TYPES:
+            if target_user and notif_type not in IN_APP_ONLY_TYPES:
                 from app.services.fcm_service import FCMService
                 title = data.get("title", "VoiceCashBook")
                 body = data.get("description", "")
-                FCMService.send_push_to_user(
-                    user_id=target_user,
-                    title=title,
-                    body=body,
-                    data={
-                        "notificationId": str(notif.get("id", "")),
-                        "notificationType": str(data.get("notificationType", "SYSTEM")),
-                    }
-                )
+                push_data = {
+                    "notificationId": str(notif.get("id", "")),
+                    "notificationType": str(data.get("notificationType", "SYSTEM")),
+                }
+                if str(target_user).upper() == "ALL":
+                    FCMService.send_push_to_all(title=title, body=body, data=push_data)
+                else:
+                    FCMService.send_push_to_user(user_id=target_user, title=title, body=body, data=push_data)
         except Exception:
             pass
 

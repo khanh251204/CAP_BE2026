@@ -67,6 +67,57 @@ class FCMService:
             return 0
 
     @classmethod
+    def get_all_tokens(cls) -> List[tuple]:
+        """(userId, token) của mọi thiết bị đã đăng ký, bỏ trùng theo token."""
+        pairs: List[tuple] = []
+        seen = set()
+        try:
+            for doc in db.collection("user_fcm_tokens").stream():
+                d = doc.to_dict() or {}
+                t = d.get("fcmToken")
+                if t and t not in seen:
+                    seen.add(t)
+                    pairs.append((str(d.get("userId") or ""), t))
+        except Exception as e:
+            logger.warning(f"[FCM] Lỗi lấy danh sách token: {e}")
+        return pairs
+
+    @classmethod
+    def send_push_to_all(cls, title: str, body: str, data: Optional[Dict[str, str]] = None) -> int:
+        """
+        Gửi push tới TẤT CẢ thiết bị (thông báo hệ thống / bảo trì gửi "ALL").
+        Gửi theo lô 500 token (giới hạn FCM multicast); token đã chết thì xoá.
+        Trả về số thiết bị nhận thành công.
+        """
+        pairs = cls.get_all_tokens()
+        payload_data = {k: str(v) for k, v in (data or {}).items()}
+        success = 0
+        for i in range(0, len(pairs), 500):
+            batch = pairs[i:i + 500]
+            try:
+                msg = messaging.MulticastMessage(
+                    notification=messaging.Notification(title=title, body=body),
+                    data=payload_data,
+                    tokens=[t for _, t in batch],
+                    android=messaging.AndroidConfig(
+                        priority="high",
+                        notification=messaging.AndroidNotification(channel_id="default", sound="default"),
+                    ),
+                    apns=messaging.APNSConfig(payload=messaging.APNSPayload(aps=messaging.Aps(sound="default"))),
+                )
+                resp = messaging.send_each_for_multicast(msg)
+                success += resp.success_count
+                for (uid, token), r in zip(batch, resp.responses):
+                    if not r.success and isinstance(
+                        r.exception, (messaging.UnregisteredError, messaging.SenderIdMismatchError)
+                    ):
+                        cls.unregister_device_token(uid, token)
+            except Exception as e:
+                logger.warning(f"[FCM] Lỗi gửi push hàng loạt ({len(batch)} token): {e}")
+        logger.info(f"[FCM] Đã gửi push tới {success}/{len(pairs)} thiết bị (ALL)")
+        return success
+
+    @classmethod
     def get_user_tokens(cls, user_id: str | int) -> List[str]:
         """Lấy tất cả FCM tokens của một User."""
         str_user_id = str(user_id)
