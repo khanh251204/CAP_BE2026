@@ -14,14 +14,15 @@ Người dùng chỉ cần nói *"bán 5 lon coca cho chị Lan, nợ 50k"* → 
 2. [Kiến trúc tổng quan](#-kiến-trúc-tổng-quan)
 3. [Kiến trúc phân lớp (Layered Architecture)](#-kiến-trúc-phân-lớp)
 4. [Hệ thống AI Agent](#-hệ-thống-ai-agent)
-5. [Cấu trúc thư mục](#-cấu-trúc-thư-mục)
-6. [Cơ sở dữ liệu](#-cơ-sở-dữ-liệu)
-7. [Bảo mật & phân quyền](#-bảo-mật--phân-quyền)
-8. [Tác vụ nền & Realtime](#-tác-vụ-nền--realtime)
-9. [Nhóm API chính](#-nhóm-api-chính)
-10. [Cài đặt & chạy](#-cài-đặt--chạy)
-11. [Kiểm thử](#-kiểm-thử)
-12. [Quy ước phát triển](#-quy-ước-phát-triển)
+5. [Kết quả fine-tune Zipformer (STT)](#-kết-quả-fine-tune-zipformer-stt)
+6. [Cấu trúc thư mục](#-cấu-trúc-thư-mục)
+7. [Cơ sở dữ liệu](#-cơ-sở-dữ-liệu)
+8. [Bảo mật & phân quyền](#-bảo-mật--phân-quyền)
+9. [Tác vụ nền & Realtime](#-tác-vụ-nền--realtime)
+10. [Nhóm API chính](#-nhóm-api-chính)
+11. [Cài đặt & chạy](#-cài-đặt--chạy)
+12. [Kiểm thử](#-kiểm-thử)
+13. [Quy ước phát triển](#-quy-ước-phát-triển)
 
 ---
 
@@ -33,7 +34,7 @@ Người dùng chỉ cần nói *"bán 5 lon coca cho chị Lan, nợ 50k"* → 
 | ORM & Migration | SQLAlchemy 2.x, Alembic |
 | Database | MySQL / TiDB (kết nối SSL) |
 | Cache / Session | Redis (tùy chọn) – fallback bảng `User_Pending_Confirmation` |
-| Speech-to-Text | Groq Whisper `whisper-large-v3-turbo`, FFmpeg + WebRTC VAD |
+| Speech-to-Text | Zipformer-Vi fine-tune (ONNX INT8, chạy CPU qua `sherpa-onnx`), FFmpeg + WebRTC VAD |
 | LLM | `openai/gpt-oss-120b` trên Groq LPU (chính), Gemini (dự phòng) |
 | Tool calling | MCP (FastMCP) – Product / Inventory / Debt / Expense / Report |
 | Xác thực | JWT (python-jose), bcrypt/passlib, Google OAuth, OTP qua email |
@@ -129,7 +130,7 @@ AI Agent hoạt động theo mô hình **2 pha**: *Phân tích → Chờ xác nh
 Audio Pipeline (services/audio)          FFmpeg decode 16kHz → VAD → khử nhiễu
       │                                   → lọc hallucination
       ▼
-Groq Whisper large-v3-turbo              Speech-to-Text
+Zipformer-Vi v3.2 (sherpa-onnx, CPU)     Speech-to-Text
       ▼
 NormalizationService (ai/rag)            Regex + từ điển: số chữ, đơn vị, tiền tệ,
       │                                   phương ngữ (< 10ms, in-memory)
@@ -190,6 +191,35 @@ DataLakeService (async)                  lưu audio, kết quả AI, diff ngư�
 | `SERVICE` | – | Bỏ qua kiểm tra kho, không tạo phiếu xuất |
 
 Chi tiết xem [AGENTS.md](AGENTS.md) và [docs/BUSINESS_RULES_RESELLER_PRODUCER.md](docs/BUSINESS_RULES_RESELLER_PRODUCER.md).
+
+---
+
+## 🎧 Kết quả fine-tune Zipformer (STT)
+
+Model ưu tiên trong `v1.2`: **Zipformer-Vi VoiceCash v3.2** (11/12/2026), fine-tune từ [`zzasdf/icefall-asr-gigaspeech2-vi-zipformer`](https://huggingface.co/zzasdf/icefall-asr-gigaspeech2-vi-zipformer) trên 1.656 câu (157,2 phút), xuất ONNX INT8 (152 MB) để chạy trên CPU.
+
+Đánh giá trên 105 câu validation (Colab, CPU, INT8; WER / CER sau chuẩn hoá, càng thấp càng tốt):
+
+| Chỉ số | Model gốc | **v3.2** |
+| :--- | ---: | ---: |
+| WER | 25,17% | **3,56%** |
+| CER | 19,66% | **2,71%** |
+| Đọc đúng số | 85,71% | **95,24%** |
+
+WER theo vùng:
+
+| Nhóm | Số câu | Model gốc | **v3.2** |
+| :--- | ---: | ---: | ---: |
+| Huế | 30 | 49,79% | **8,30%** |
+| Bắc (data lake) | 30 | 17,02% | **2,13%** |
+| Ninh Bình | 30 | 15,41% | **2,26%** |
+| TP.HCM | 15 | 14,06% | **0,00%** |
+
+**Giới hạn của phép đo**
+
+- 82/105 câu validation trùng kịch bản với tập train, nên WER thực tế với câu mới có thể cao hơn.
+- Với 109 câu của 5 người nói chưa gặp, bản v3.1 (cùng cách train) đạt WER 15,41%, so với 26,07% của v1. v3.2 đã học các câu này nên chưa có số đo tương ứng.
+- Model và dữ liệu giọng nói không nằm trong repo. Cần chép model vào `finetune_whisper_turbo/zipformer_vi_voicecash_v3_2/` thì API giọng nói mới chạy được Zipformer; không có v3.2 thì BE tự dùng v1 nếu có.
 
 ---
 
