@@ -97,13 +97,28 @@ def update_voice_record_audio_url(voice_id: int, audio_url: str) -> bool:
     return True
 
 
+def get_accessible_voice_id(db: Session, voice_id: Optional[int], user_id: int) -> Optional[int]:
+    """voice_id do client gửi lên: chỉ dùng được khi bản ghi là của chính user (hoặc chưa có chủ), không thì None."""
+    if not voice_id:
+        return None
+    owned = db.query(VoiceRecord.voice_id).filter(
+        VoiceRecord.voice_id == voice_id,
+        (VoiceRecord.user_id == user_id) | (VoiceRecord.user_id.is_(None)),
+    ).first()
+    return voice_id if owned else None
+
+
 def update_voice_record_analysis(voice_id: int, current_user_id: int, result: Dict[str, Any]) -> bool:
     """Cập nhật intent, token_usage và trạng thái VoiceRecord sau bước phân tích Agent, kèm bắn realtime cho Admin."""
     from app.configs.database import SessionLocal
     from app.ai.token_usage import merge_usage
 
     with SessionLocal() as db_session:
-        v_rec = db_session.query(VoiceRecord).filter(VoiceRecord.voice_id == voice_id).first()
+        # voice_id do client gửi lên: chỉ được sửa bản ghi của chính mình (hoặc bản ghi chưa có chủ)
+        v_rec = db_session.query(VoiceRecord).filter(
+            VoiceRecord.voice_id == voice_id,
+            (VoiceRecord.user_id == current_user_id) | (VoiceRecord.user_id.is_(None)),
+        ).first()
         if not v_rec:
             return False
         v_rec.intent = result.get("intent")
