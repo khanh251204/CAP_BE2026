@@ -678,6 +678,9 @@ async def confirm_action(
     )
     payload["input_method"] = "VOICE" if is_voice else "MANUAL"
     if voice_id:
+        # Bản ghi của người khác thì bỏ: không gắn giao dịch, không ghi đè dữ liệu sửa lỗi AI của họ
+        from app.services.voice_record_service import get_accessible_voice_id
+        voice_id = await asyncio.to_thread(get_accessible_voice_id, db, voice_id, current_user_id)
         payload["voice_id"] = voice_id
 
     if intent == "ban_hang":

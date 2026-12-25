@@ -157,6 +157,17 @@ def create_live_voice_record(user_id: int, transcript: str) -> Optional[int]:
         return None
 
 
+def get_accessible_voice_id(db: Session, voice_id: Optional[int], user_id: int) -> Optional[int]:
+    """voice_id do client gửi lên: chỉ dùng được khi bản ghi là của chính user (hoặc chưa có chủ), không thì None."""
+    if not voice_id:
+        return None
+    owned = db.query(VoiceRecord.voice_id).filter(
+        VoiceRecord.voice_id == voice_id,
+        (VoiceRecord.user_id == user_id) | (VoiceRecord.user_id.is_(None)),
+    ).first()
+    return voice_id if owned else None
+
+
 def apply_agent_result(
     voice_id: int,
     user_id: int,
@@ -174,7 +185,11 @@ def apply_agent_result(
     try:
         from app.configs.database import SessionLocal
         with SessionLocal() as db_session:
-            v_rec = db_session.query(VoiceRecord).filter(VoiceRecord.voice_id == voice_id).first()
+            # voice_id do client gửi lên: chỉ được sửa bản ghi của chính mình (hoặc bản ghi chưa có chủ)
+            v_rec = db_session.query(VoiceRecord).filter(
+                VoiceRecord.voice_id == voice_id,
+                (VoiceRecord.user_id == user_id) | (VoiceRecord.user_id.is_(None)),
+            ).first()
             if v_rec:
                 v_rec.intent = result.get("intent")
                 # Lưu riêng thời gian STT ban đầu để không bị cộng đúp nếu gọi lại với cùng voice_id

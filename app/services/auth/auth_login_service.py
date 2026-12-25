@@ -13,7 +13,9 @@ from app.repositories.user_repository import (
     get_user_by_id,
     get_user_by_google_id,
     link_google_account,
+    update_user_password,
 )
+from app.repositories.refresh_token_repository import revoke_all_user_refresh_tokens
 from app.schemas.auth_schema import LoginRequest, GoogleLoginRequest
 from app.services.google_auth_service import verify_google_id_token
 from app.services.refresh_token_service import (
@@ -202,6 +204,10 @@ def google_login(db: Session, data: GoogleLoginRequest, client: dict | None = No
                     )
                 user = link_google_account(db, existing_user, google_id)
                 if not user.is_verified:
+                    # Email chưa từng được xác minh: mật khẩu hiện có có thể do người khác đặt trước
+                    # bằng email của nạn nhân. Bỏ mật khẩu đó, chỉ giữ đăng nhập Google.
+                    update_user_password(db=db, user=user, password_hash=None)
+                    revoke_all_user_refresh_tokens(db=db, user_id=user.user_id, revoked_at=datetime.utcnow())
                     user.is_verified = True
             else:
                 user = create_user(
