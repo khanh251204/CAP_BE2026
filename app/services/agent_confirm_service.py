@@ -6,6 +6,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.schemas.agent_schema import AgentConfirmRequest, CorrectedTransactionSchema
+from app.services.unit_conversion_service import UNIT_CONVERSION_KEY
 from app.services.data_lake_service import DataLakeService
 from app.models.voice_record_model import VoiceRecord
 from app.models.transaction_model import Transaction
@@ -238,7 +239,8 @@ class AgentConfirmService:
                         **orig_it["new_product"],
                         **({"product_name": p_name} if p_name else {}),
                         **({"default_unit": u_val} if u_val else {}),
-                        **({"unit_price": price} if price > 0 else {}),
+                        # Nhập hàng: price là GIÁ NHẬP, không ghi đè giá bán của hàng mới
+                        **({"unit_price": price} if price > 0 and intent not in ("mua_hang", "nhap_hang") else {}),
                     }
                 recalculated_items.append({
                     "product_id": it_dict.get("product_id"),
@@ -248,6 +250,7 @@ class AgentConfirmService:
                     "unit_price": price,
                     "subtotal": subtotal,
                     **({"new_product": new_prod_spec} if new_prod_spec else {}),
+                    **({UNIT_CONVERSION_KEY: it_dict[UNIT_CONVERSION_KEY]} if it_dict.get(UNIT_CONVERSION_KEY) else {}),
                 })
             payload["items"] = recalculated_items
             payload["total_amount"] = calc_total
@@ -275,6 +278,9 @@ class AgentConfirmService:
             payload["unit_price"] = price
             payload["subtotal"] = subtotal
             payload["total_amount"] = subtotal
+            payload.pop(UNIT_CONVERSION_KEY, None)
+            if corr_dict.get(UNIT_CONVERSION_KEY):
+                payload[UNIT_CONVERSION_KEY] = corr_dict[UNIT_CONVERSION_KEY]
 
         # Cập nhật thông tin đối tác & thanh toán
         if "customer_name" in corr_dict or "customer" in corr_dict:

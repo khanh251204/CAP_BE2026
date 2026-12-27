@@ -16,7 +16,7 @@ import copy
 import logging
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -151,6 +151,8 @@ class UserAIConfig:
     expires_at: Optional[datetime] = None
     expiry_reminded_at: Optional[datetime] = None
     note: Optional[str] = None
+    # Chưa gán gói: đang (hoặc đã hết) dùng thử, hạn tính từ ngày đăng ký, không có dòng trong DB
+    is_trial: bool = False
 
     @property
     def is_unrestricted(self) -> bool:
@@ -159,6 +161,11 @@ class UserAIConfig:
     @property
     def is_ai_locked(self) -> bool:
         return self.allowed_intents is not None and len(self.allowed_intents) == 0
+
+    @property
+    def is_expired(self) -> bool:
+        """Gói có hạn và đã quá hạn: chặn mọi thứ tốn AI (giọng nói, gõ câu). Chọn nhanh không qua AI nên vẫn dùng được."""
+        return self.expires_at is not None and self.expires_at <= datetime.now()
 
     @property
     def days_remaining(self) -> Optional[int]:
@@ -249,6 +256,42 @@ def _row_to_config(user_id: int, row: Any) -> UserAIConfig:
     )
 
 
+def _trial_config(user: Any) -> UserAIConfig:
+    """Tài khoản chưa gán gói: dùng quyền mặc định trong AI_TRIAL_DAYS ngày, tính từ lúc đăng ký hoặc từ ngày áp dụng (lấy ngày muộn hơn)."""
+    from app.configs.settings import settings
+
+    starts_on, days = settings.AI_TRIAL_STARTS_ON, settings.AI_TRIAL_DAYS
+    if starts_on is None or days <= 0 or user.role == "ADMIN":
+        return UserAIConfig(user_id=user.user_id)
+    begin = datetime.combine(starts_on, datetime.min.time())
+    if user.created_at and user.created_at > begin:
+        begin = user.created_at
+    # Tính cả ngày đầu, hết vào cuối ngày cuối: ngày đầu app báo đúng "còn 14 ngày"
+    end = datetime.combine((begin + timedelta(days=days - 1)).date(), datetime.max.time().replace(microsecond=0))
+    return UserAIConfig(user_id=user.user_id, subscribed_at=begin, expires_at=end, is_trial=True)
+
+
+def _resolve_config(db: Session, user_id: int, row: Any, user: Any = None) -> UserAIConfig:
+    """Cấu hình hiệu lực: gói gán riêng → gói / dùng thử của chủ cửa hàng (nếu là nhân viên) → dùng thử của chính mình."""
+    from app.models.user_ai_feature_model import UserAIFeature
+    from app.models.user_model import User
+
+    if row is not None:
+        return _row_to_config(user_id, row)
+    user = user or db.query(User).filter(User.user_id == user_id).first()
+    if user is None:
+        return UserAIConfig(user_id=user_id)
+    store = user.store_rel
+    if store is not None and store.user_id != user_id:
+        owner_row = db.query(UserAIFeature).filter(UserAIFeature.user_id == store.user_id).first()
+        owner = db.query(User).filter(User.user_id == store.user_id).first()
+        if owner_row is not None:
+            return replace(_row_to_config(store.user_id, owner_row), user_id=user_id)
+        if owner is not None:
+            return replace(_trial_config(owner), user_id=user_id)
+    return _trial_config(user)
+
+
 def _load_user_config_from_db(user_id: int) -> UserAIConfig:
     from app.configs.database import get_db_session
     from app.models.user_ai_feature_model import UserAIFeature
@@ -256,7 +299,7 @@ def _load_user_config_from_db(user_id: int) -> UserAIConfig:
     db = get_db_session()
     try:
         row = db.query(UserAIFeature).filter(UserAIFeature.user_id == user_id).first()
-        return _row_to_config(user_id, row)
+        return _resolve_config(db, user_id, row)
     finally:
         db.close()
 
@@ -271,7 +314,7 @@ def get_user_ai_config(user_id: int, db: Optional[Session] = None) -> UserAIConf
     if db is not None:
         from app.models.user_ai_feature_model import UserAIFeature
         row = db.query(UserAIFeature).filter(UserAIFeature.user_id == uid).first()
-        cfg = _row_to_config(uid, row)
+        cfg = _resolve_config(db, uid, row)
         with _user_cache_lock:
             _user_cache[uid] = (time.monotonic() + USER_CACHE_TTL_SECONDS, cfg)
         return cfg
@@ -299,6 +342,13 @@ def is_intent_allowed(user_id: int, intent: Optional[str], db: Optional[Session]
 
 def is_ocr_allowed(user_id: int, db: Optional[Session] = None) -> bool:
     return get_user_ai_config(user_id, db=db).allow_ocr
+
+
+def plan_expired_message(cfg: UserAIConfig) -> str:
+    day = f" ngày {cfg.expires_at:%d/%m/%Y}" if cfg.expires_at else ""
+    if cfg.is_trial:
+        return f"Thời gian dùng thử AI đã kết thúc{day}. Chọn gói để dùng tiếp Ghi âm và Gõ câu; Chọn nhanh vẫn dùng bình thường."
+    return f"Gói AI đã hết hạn{day}. Gia hạn để dùng tiếp Ghi âm và Gõ câu; Chọn nhanh vẫn dùng bình thường."
 
 
 def locked_intent_message(intent: Optional[str], plan_code: Optional[str] = None) -> str:
@@ -488,6 +538,7 @@ def format_user_ai_feature(user: Any, cfg: UserAIConfig, updated_at: Any = None,
         "expiry_reminded_at": cfg.expiry_reminded_at.isoformat() if cfg.expiry_reminded_at else None,
         "days_remaining": cfg.days_remaining,
         "subscription_status": cfg.subscription_status,
+        "is_trial": cfg.is_trial,
         "note": cfg.note,
         "prompt_stats": estimate_prompt_stats(SYSTEM_PROMPT, active_prompt),
         "updated_at": updated_at.isoformat() if updated_at else None,
@@ -537,7 +588,7 @@ def list_user_ai_features(
     items = [
         format_user_ai_feature(
             user=u,
-            cfg=_row_to_config(u.user_id, feat),
+            cfg=_resolve_config(db, u.user_id, feat, user=u),
             updated_at=feat.updated_at if feat else None,
             updated_by=feat.updated_by if feat else None,
         )
@@ -565,7 +616,7 @@ def get_user_ai_feature_detail(db: Session, user_id: int) -> Optional[Dict[str, 
     feat = db.query(UserAIFeature).filter(UserAIFeature.user_id == user_id).first()
     return format_user_ai_feature(
         user=user,
-        cfg=_row_to_config(user.user_id, feat),
+        cfg=_resolve_config(db, user.user_id, feat, user=user),
         updated_at=feat.updated_at if feat else None,
         updated_by=feat.updated_by if feat else None,
     )
@@ -752,4 +803,4 @@ def reset_user_ai_feature(db: Session, user_id: int) -> Optional[Dict[str, Any]]
     db.query(UserAIFeature).filter(UserAIFeature.user_id == user_id).delete()
     db.commit()
     invalidate_user_cache(user_id)
-    return format_user_ai_feature(user=user, cfg=UserAIConfig(user_id=user.user_id))
+    return format_user_ai_feature(user=user, cfg=_resolve_config(db, user.user_id, None, user=user))

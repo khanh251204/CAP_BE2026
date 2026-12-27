@@ -34,6 +34,7 @@ from app.services.sales_policy import (
     is_unpaid_payment,
 )
 from app.services.product_unit_service import units_by_product
+from app.services.unit_conversion_service import UNIT_CONVERSION_KEY
 from app.services.bom_service import (
     ERROR_INSUFFICIENT_MATERIAL,
     BomService,
@@ -90,6 +91,7 @@ class InventoryService:
         unit: Any = None,
         price: Any = None,
         item_spec: Any = None,
+        conversion: Any = None,
     ):
         """
         Tạo sản phẩm chưa có trong danh mục nếu bản nháp đã đánh dấu item["new_product"] hoặc payload["new_product"].
@@ -98,6 +100,9 @@ class InventoryService:
         spec = item_spec if isinstance(item_spec, dict) else payload.get(NEW_PRODUCT_KEY)
         if not isinstance(spec, dict):
             return None
+        if isinstance(conversion, dict):
+            # Người dùng đã trả lời "1 gói = 500 g" ở màn Xác nhận
+            spec = {**spec, UNIT_CONVERSION_KEY: conversion}
         product, created = get_or_create_from_spec(self.db, user_id, name, spec, unit=unit, unit_price=price)
         if created:
             self.created_products.append(product_summary(product))
@@ -144,6 +149,7 @@ class InventoryService:
                         unit=item.get("unit"),
                         price=item.get("unit_price") if item.get("unit_price") is not None else item.get("price"),
                         item_spec=item.get(NEW_PRODUCT_KEY),
+                        conversion=item.get(UNIT_CONVERSION_KEY) or payload.get(UNIT_CONVERSION_KEY),
                     )
                     if not new_product:
                         raise ValueError(f"Không tìm thấy sản phẩm '{p_name}' trong hệ thống.")
@@ -911,6 +917,7 @@ class InventoryService:
                     new_product = self._create_new_product(
                         user_id, payload, str(product_name),
                         unit=payload.get("unit"), price=payload.get("unit_price"),
+                        conversion=payload.get(UNIT_CONVERSION_KEY),
                     )
                     if not new_product:
                         return {
@@ -945,6 +952,12 @@ class InventoryService:
                     "message": f"Sản phẩm '{product_obj.product_name}' đã ngừng kinh doanh."
                 }
             product_unit = getattr(product_obj, "default_unit", "") or ""
+            if not is_unit_valid(payload.get("unit"), product_unit):
+                extra_units = units_by_product(self.db, user_id, [product_id]).get(product_id, [])
+                ratio = unit_ratio(payload.get("unit"), product_unit, extra_units)
+                if ratio is not None:
+                    qty = qty * ratio
+                    payload = {**payload, "unit": product_unit}
             if not is_unit_valid(payload.get("unit"), product_unit):
                 self.db.rollback()
                 return {

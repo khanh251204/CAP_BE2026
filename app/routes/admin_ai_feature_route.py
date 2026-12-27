@@ -264,7 +264,7 @@ def trigger_expiry_reminders(
 
 @router.delete(
     "/users/{user_id}",
-    summary="Khôi phục quyền AI mặc định (không giới hạn) cho tài khoản",
+    summary="Bỏ gói đã gán: tài khoản quay về dùng thử theo ngày đăng ký",
     dependencies=[_manage_perm],
 )
 def reset_user_ai_feature(

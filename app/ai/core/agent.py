@@ -7,7 +7,7 @@ from typing import Any, Optional
 
 from app.ai.core.router import IntentRouter
 from app.ai.intents.new_product_draft import ASK_SALE_PRICE_KEY, SALE_PRICES_KEY, split_sale_price_phrases
-from app.services.ai_feature_service import UserAIConfig, get_user_ai_config, locked_intent_message
+from app.services.ai_feature_service import UserAIConfig, get_user_ai_config, locked_intent_message, plan_expired_message
 from app.ai.intents.missing_info import (
     drop_unspoken_price,
     drop_unspoken_quantity,
@@ -135,6 +135,16 @@ class Agent:
                 "user_id": user_id,
                 "intent": "khac",
                 "message": "Tài khoản chưa được kích hoạt chức năng trợ lý AI. Vui lòng nâng cấp gói hoặc liên hệ quản trị viên.",
+            }
+
+        if ai_config.is_expired:
+            return {
+                "success": False,
+                "status": "feature_locked",
+                "code": "AI_PLAN_EXPIRED",
+                "user_id": user_id,
+                "intent": "khac",
+                "message": plan_expired_message(ai_config),
             }
 
         # 1c. Giá bán do app điền ở bước "Còn thiếu: Giá bán" (cụm "giá bán 150000 đồng"): tách khỏi câu trước khi gửi LLM

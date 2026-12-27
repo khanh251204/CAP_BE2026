@@ -343,6 +343,9 @@ def authenticate_admin_websocket(websocket: WebSocket, token: Optional[str] = No
     access = PermissionService.get_user_access(user_id)
     if not access.exists or access.is_locked:
         raise PermissionError("Tài khoản không tồn tại hoặc đang bị khóa")
-    if not (access.is_admin or any(p.startswith(ADMIN_PERMISSION_PREFIXES) for p in access.permissions)):
+    # Kênh này phát sự kiện của mọi người dùng: vai trò chỉ tra cứu từng người không được nghe
+    if not (access.is_admin or any(
+        p.startswith(ADMIN_PERMISSION_PREFIXES) and p != "admin_lookup:read" for p in access.permissions
+    )):
         raise PermissionError("Bạn không có quyền truy cập kênh realtime quản trị")
     return user_id

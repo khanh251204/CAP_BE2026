@@ -28,6 +28,7 @@ CACHE_TTL_SECONDS = 5
 
 SYSTEM_ROLE_DESCRIPTIONS = {
     "ADMIN": "Quản trị viên toàn hệ thống, toàn quyền cấu hình và quản lý",
+    "ADMIN_STAFF": "Nhân viên quản trị (chỉ xem, tra cứu theo từng người dùng: hồ sơ, sản phẩm, giao dịch, nhật ký voice)",
     "OWNER": "Chủ cửa hàng / Quản lý kinh doanh (quản lý sản phẩm, đơn hàng, công nợ, báo cáo, chốt sổ)",
     "STAFF": "Nhân viên bán hàng / Thu ngân (bán hàng, xem tồn kho, xem khách hàng)",
 }

@@ -36,6 +36,7 @@ from app.routes.closing_route import router as closing_router
 from app.routes.customer_route import customer_router
 from app.routes.debt_route import debt_router
 from app.routes.groq_route import router as groq_router
+from app.routes.subscription_route import router as subscription_router
 from app.routes.notification_route import router as notification_router
 from app.routes.product_route import router as product_router
 from app.routes.report_route import router as report_router
@@ -49,6 +50,7 @@ from app.routes.admin_debt_route import router as admin_debt_router
 from app.routes.admin_product_route import router as admin_product_router
 from app.routes.admin_transaction_route import router as admin_transaction_router
 from app.routes.admin_user_route import router as admin_user_router
+from app.routes.admin_lookup_route import router as admin_lookup_router
 from app.routes.admin_voice_route import router as admin_voice_router
 from app.routes.admin_system_log_route import router as admin_system_log_router
 from app.routes.admin_notification_route import router as admin_notification_router
@@ -56,6 +58,7 @@ from app.routes.admin_rbac_route import router as admin_rbac_router, ui_router a
 from app.routes.admin_closing_route import router as admin_closing_router
 from app.routes.admin_audit_route import router as admin_audit_router
 from app.routes.admin_ai_feature_route import router as admin_ai_feature_router
+from app.routes.mobile_theme_route import mobile_theme_router, router as admin_mobile_theme_router
 from app.routes.admin_email_route import router as admin_email_router
 from app.routes.feedback_route import feedback_router, router as admin_feedback_router
 
@@ -230,12 +233,14 @@ CORE_ROUTERS = [
     bom_router,
     product_unit_router,
     groq_router,
+    subscription_router,
     debt_router,
     customer_router,
     supplier_router,
     report_router,
     closing_router,
     stt_router,
+    mobile_theme_router,
     feedback_router,
 ]
 
@@ -252,6 +257,7 @@ ADMIN_ROUTERS = [
     admin_product_router,
     admin_transaction_router,
     admin_user_router,
+    admin_lookup_router,
     admin_voice_router,
     admin_system_log_router,
     admin_notification_router,
@@ -260,6 +266,7 @@ ADMIN_ROUTERS = [
     admin_closing_router,
     admin_audit_router,
     admin_ai_feature_router,
+    admin_mobile_theme_router,
     admin_email_router,
     admin_feedback_router,
 ]

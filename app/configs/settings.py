@@ -2,6 +2,7 @@
 Centralized Application Settings using Pydantic BaseSettings.
 Loads from environment variables and .env file.
 """
+from datetime import date
 from typing import Optional
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -17,6 +18,9 @@ class Settings(BaseSettings):
     # 1. Environment & Server
     APP_ENV: str = Field("development", description="Environment: development, staging, production")
     ENVIRONMENT: Optional[str] = Field(None, description="Environment alias for deployment (e.g. production)")
+    DEMO_PAYMENT_ENABLED: bool = Field(False, description="Cho phép thanh toán gói AI mô phỏng (không thu tiền); luôn tắt ở production")
+    AI_TRIAL_DAYS: int = Field(14, ge=0, description="Số ngày dùng thử AI cho tài khoản chưa gán gói; 0 = không giới hạn")
+    AI_TRIAL_STARTS_ON: Optional[date] = Field(None, description="Ngày bắt đầu áp dụng dùng thử (YYYY-MM-DD); tài khoản cũ tính từ ngày này. Để trống = chưa áp dụng")
     CORS_ORIGINS: str = Field(
         "http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000,http://127.0.0.1:5173",
         description="Comma-separated list of allowed CORS origins"

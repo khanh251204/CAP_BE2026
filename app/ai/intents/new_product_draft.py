@@ -17,6 +17,7 @@ from app.services.new_product_service import (
     can_create_on_flow,
     default_product_type,
 )
+from app.services.unit_conversion_service import SUGGESTION_KEY, suggest_conversion
 
 PRICE_LABEL = {
     FLOW_PURCHASE: "giá nhập",
@@ -167,6 +168,10 @@ def prepare_new_product(
     if is_service:
         # product_type vẫn lưu RESALE (enum DB), chỉ đổi cách gọi trong câu xác nhận
         spec["label"] = "dịch vụ"
+    elif flow in (FLOW_PURCHASE, FLOW_STOCK_IN):
+        conversion = suggest_conversion(product_name, unit, spec["product_type"])
+        if conversion:
+            spec[SUGGESTION_KEY] = conversion  # app hỏi "1 gói bằng bao nhiêu?" ở màn Xác nhận
     return {"spec": spec}
 
 
