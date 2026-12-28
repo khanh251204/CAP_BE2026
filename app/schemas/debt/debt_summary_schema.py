@@ -1,5 +1,5 @@
-from pydantic import BaseModel, Field
-from typing import Optional, List
+from pydantic import BaseModel, Field, model_validator
+from typing import Literal, Optional, List
 from datetime import datetime
 
 from app.schemas.debt.customer_debt_schema import DebtAllocationItem
@@ -22,6 +22,7 @@ class CustomerBrief(BaseModel):
     email: Optional[str] = None
     address: Optional[str] = None
     customer_type: Optional[str] = None
+    note: Optional[str] = None
 
 
 class SupplierBrief(BaseModel):
@@ -136,10 +137,19 @@ class DebtDetailResponse(BaseModel):
 
 
 class PayDebtRequest(BaseModel):
-    account_id: int = Field(..., description="ID tài khoản nguồn/nhận tiền")
+    account_id: Optional[int] = Field(None, description="ID tài khoản nguồn/nhận tiền; bỏ trống thì chọn theo payment_method")
+    payment_method: Optional[Literal["cash", "transfer"]] = Field(
+        None, description="cash: sổ tiền mặt, transfer: sổ ngân hàng của chính user (dùng khi không gửi account_id)"
+    )
     amount: float = Field(..., description="Số tiền thanh toán")
     payment_date: Optional[datetime] = Field(None, description="Thời gian thanh toán (mặc định now)")
     note: Optional[str] = Field(None, description="Ghi chú thanh toán")
+
+    @model_validator(mode="after")
+    def _require_account(self):
+        if self.account_id is None and self.payment_method is None:
+            raise ValueError("Vui lòng chọn tiền mặt hoặc ngân hàng.")
+        return self
 
 
 class PayDebtAccountResult(BaseModel):
@@ -158,10 +168,19 @@ class PayDebtResponse(BaseModel):
 
 
 class FIFODebtPaymentRequest(BaseModel):
-    account_id: int = Field(..., description="ID tài khoản thanh toán")
+    account_id: Optional[int] = Field(None, description="ID tài khoản thanh toán; bỏ trống thì chọn theo payment_method")
+    payment_method: Optional[Literal["cash", "transfer"]] = Field(
+        None, description="cash: sổ tiền mặt, transfer: sổ ngân hàng của chính user (dùng khi không gửi account_id)"
+    )
     amount: float = Field(..., description="Số tiền thanh toán")
     payment_date: Optional[datetime] = Field(None, description="Thời gian thanh toán (mặc định now)")
     note: Optional[str] = Field(None, description="Ghi chú thanh toán")
+
+    @model_validator(mode="after")
+    def _require_account(self):
+        if self.account_id is None and self.payment_method is None:
+            raise ValueError("Vui lòng chọn tiền mặt hoặc ngân hàng.")
+        return self
 
 
 class FIFOAllocationItem(BaseModel):

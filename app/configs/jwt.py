@@ -6,11 +6,14 @@ from typing import Optional, List, Dict, Any, Union
 from dotenv import load_dotenv
 
 from fastapi import Depends, HTTPException, Request, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import jwt, JWTError, ExpiredSignatureError
 
 from app.configs.cookie import JWT_ACCESS_COOKIE_NAME
 from app.configs.settings import settings
+from app.configs.store_roles import STORE_MANAGE
+from app.services import store_scope
 
 SECRET_KEY = settings.JWT_SECRET_KEY
 ALGORITHM = settings.JWT_ALGORITHM
@@ -259,9 +262,27 @@ def require_admin_area(user=Depends(authenticate_user)):
     return user
 
 
-def get_current_user_id(payload: dict = Depends(authenticate_user)) -> int:
-    """Lấy user_id của người dùng hiện tại từ JWT token."""
+def get_actor_user_id(payload: dict = Depends(authenticate_user)) -> int:
+    """Đúng người đang đăng nhập (hồ sơ, đồng ý dữ liệu, cửa hàng đang làm)."""
     return int(payload["sub"])
+
+
+async def get_current_user_id(payload: dict = Depends(authenticate_user)) -> int:
+    """
+    user_id của SỔ đang làm việc: nhân viên thì là user_id của chủ cửa hàng, còn lại là chính mình.
+    Phải là async: dependency thường chạy ở luồng khác nên contextvar đặt trong đó không tới được endpoint.
+    """
+    access = await run_in_threadpool(_load_access, payload)
+    store_scope.enter(access.user_id, access.data_user_id)
+    return access.data_user_id
+
+
+def require_store_owner(payload: dict = Depends(authenticate_user)) -> int:
+    """Chỉ chủ cửa hàng. Trả về user_id của chủ."""
+    access = _load_access(payload)
+    if not access.has(STORE_MANAGE):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Chỉ chủ cửa hàng mới làm được việc này.")
+    return access.user_id
 
 
 def get_current_user_business_type(payload: dict = Depends(authenticate_user)) -> Optional[str]:

@@ -3,7 +3,9 @@ from typing import Dict, List, Any
 from sqlalchemy.orm import Session
 from app.repositories.inventory_repo import InventoryRepository
 from app.services.debt_service import DebtService
+from app.models.customer_model import Customer
 from app.models.intent_model import Intent
+from app.models.supplier_model import Supplier
 from app.repositories.inventory.inventory_lookup_repo import AmbiguousMatchError
 from app.services.stock_status import resolve_min_quantity, stock_message, stock_status_of
 from app.services.new_product_service import (
@@ -32,6 +34,7 @@ from app.services.sales_policy import (
     is_unpaid_payment,
 )
 from app.services.product_unit_service import units_by_product
+from app.services.unit_conversion_service import UNIT_CONVERSION_KEY
 from app.services.bom_service import (
     ERROR_INSUFFICIENT_MATERIAL,
     BomService,
@@ -69,14 +72,40 @@ class InventoryService:
         account = AccountService.get_default_account(db=self.db, user_id=user_id)
         return (account.account_id if account else None), None
 
-    def _create_new_product(self, user_id: int, payload: Dict[str, Any], name: str, unit: Any = None, price: Any = None):
+    def _foreign_party_error(self, user_id: int, payload: Dict[str, Any], field: str):
         """
-        Tạo sản phẩm chưa có trong danh mục nếu bản nháp đã đánh dấu payload["new_product"].
+        Câu báo lỗi nếu customer_id / supplier_id trong payload không phải của user này.
+        ID không tồn tại và ID của cửa hàng khác báo giống nhau để không dò được dữ liệu người khác.
+        """
+        party_id = payload.get(field)
+        if not party_id:
+            return None
+        model, label = (Customer, "Khách hàng") if field == "customer_id" else (Supplier, "Nhà cung cấp")
+        owned = self.db.query(getattr(model, field)).filter(
+            getattr(model, field) == party_id, model.user_id == user_id
+        ).first()
+        return None if owned else f"{label} không tồn tại hoặc không thuộc cửa hàng của bạn."
+
+    def _create_new_product(
+        self,
+        user_id: int,
+        payload: Dict[str, Any],
+        name: str,
+        unit: Any = None,
+        price: Any = None,
+        item_spec: Any = None,
+        conversion: Any = None,
+    ):
+        """
+        Tạo sản phẩm chưa có trong danh mục nếu bản nháp đã đánh dấu item["new_product"] hoặc payload["new_product"].
         Chưa commit: sản phẩm được commit cùng giao dịch, lỗi thì rollback cả hai.
         """
-        spec = payload.get(NEW_PRODUCT_KEY)
+        spec = item_spec if isinstance(item_spec, dict) else payload.get(NEW_PRODUCT_KEY)
         if not isinstance(spec, dict):
             return None
+        if isinstance(conversion, dict):
+            # Người dùng đã trả lời "1 gói = 500 g" ở màn Xác nhận
+            spec = {**spec, UNIT_CONVERSION_KEY: conversion}
         product, created = get_or_create_from_spec(self.db, user_id, name, spec, unit=unit, unit_price=price)
         if created:
             self.created_products.append(product_summary(product))
@@ -122,6 +151,8 @@ class InventoryService:
                         user_id, payload, p_name,
                         unit=item.get("unit"),
                         price=item.get("unit_price") if item.get("unit_price") is not None else item.get("price"),
+                        item_spec=item.get(NEW_PRODUCT_KEY),
+                        conversion=item.get(UNIT_CONVERSION_KEY) or payload.get(UNIT_CONVERSION_KEY),
                     )
                     if not new_product:
                         raise ValueError(f"Không tìm thấy sản phẩm '{p_name}' trong hệ thống.")
@@ -195,6 +226,10 @@ class InventoryService:
         Thực hiện nghiệp vụ nhập hàng (Import Goods Transaction)
         """
         try:
+            party_error = self._foreign_party_error(user_id, payload, "supplier_id")
+            if party_error:
+                return {"status": "error", "success": False, "message": party_error}
+
             items = self._normalize_payload_items(user_id, payload, is_import=True)
             if not items:
                 return {
@@ -403,6 +438,10 @@ class InventoryService:
         Thực hiện nghiệp vụ bán hàng (Sale Goods Transaction)
         """
         try:
+            party_error = self._foreign_party_error(user_id, payload, "customer_id")
+            if party_error:
+                return {"status": "error", "success": False, "message": party_error}
+
             items = self._normalize_payload_items(user_id, payload, is_import=False)
             if not items:
                 return {
@@ -866,6 +905,7 @@ class InventoryService:
                     new_product = self._create_new_product(
                         user_id, payload, str(product_name),
                         unit=payload.get("unit"), price=payload.get("unit_price"),
+                        conversion=payload.get(UNIT_CONVERSION_KEY),
                     )
                     if not new_product:
                         return {
@@ -900,6 +940,12 @@ class InventoryService:
                     "message": f"Sản phẩm '{product_obj.product_name}' đã ngừng kinh doanh."
                 }
             product_unit = getattr(product_obj, "default_unit", "") or ""
+            if not is_unit_valid(payload.get("unit"), product_unit):
+                extra_units = units_by_product(self.db, user_id, [product_id]).get(product_id, [])
+                ratio = unit_ratio(payload.get("unit"), product_unit, extra_units)
+                if ratio is not None:
+                    qty = qty * ratio
+                    payload = {**payload, "unit": product_unit}
             if not is_unit_valid(payload.get("unit"), product_unit):
                 self.db.rollback()
                 return {
@@ -1405,4 +1451,4 @@ class InventoryService:
     process_import = import_goods
     process_check_stock = check_stock
     process_nhap_kho = nhap_kho
-    process_xuat_kho = xuat_kho
+    process_xuat_kho = xuat_kho

@@ -55,6 +55,8 @@ from app.controllers.auth_controller import (
 # /auth/*      : đăng ký, đăng nhập, token, OTP, đặt lại mật khẩu (công khai)
 # /users/me/*  : tài nguyên của chính người dùng đang đăng nhập
 from app.services.auth.account_lock_service import client_info
+from app.services.permission_service import PermissionService
+from app.services.store_member_service import with_owner_store
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 me_router = APIRouter(prefix="/users/me", tags=["Current User"])
@@ -193,10 +195,11 @@ def me(
     ),
     db: Session = Depends(get_db)
 ):
-    return me_controller(
+    result = me_controller(
         payload=payload,
         db=db
     )
+    return with_owner_store(db, result)
 
 
 # CURRENT USER PERMISSIONS (frontend dùng để ẩn/hiện chức năng)
@@ -207,17 +210,19 @@ def my_permissions(
     )
 ):
     from app.configs.permissions import PERMISSION_CODES
-    from app.services.permission_service import PermissionService
 
     access = PermissionService.get_user_access(int(payload["sub"]))
     if not access.exists:
         raise HTTPException(status_code=401, detail="Tài khoản không tồn tại hoặc phiên đăng nhập đã hết hạn")
     return {
         "user_id": access.user_id,
+        # Sổ đang làm việc: app xóa bản lưu trên máy khi số này đổi (vào / rời cửa hàng)
+        "store_user_id": access.data_user_id,
+        "is_store_owner": access.owner_id is None,
         "role": access.role_name,
         "is_admin": access.is_admin,
         # ADMIN có toàn quyền -> trả đủ danh sách để frontend không phải xử lý riêng
-        "permissions": sorted(PERMISSION_CODES if access.is_admin else access.permissions),
+        "permissions": sorted(PERMISSION_CODES | access.permissions if access.is_admin else access.permissions),
     }
 
 
@@ -248,8 +253,12 @@ def update_profile(
     ),
     db: Session = Depends(get_db)
 ):
-    return update_profile_controller(
+    # Form hồ sơ gửi kèm tên, ngành hàng, địa chỉ của cửa hàng đang làm: nhân viên không được ghi đè cửa hàng riêng của mình
+    if PermissionService.get_user_access(int(payload["sub"])).owner_id is not None:
+        request = request.model_copy(update=dict.fromkeys(("storeName", "businessField", "businessType", "addressDetail", "accountType")))
+    result = update_profile_controller(
         request=request,
         payload=payload,
         db=db
     )
+    return with_owner_store(db, result)

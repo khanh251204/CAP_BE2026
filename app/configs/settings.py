@@ -2,6 +2,7 @@
 Centralized Application Settings using Pydantic BaseSettings.
 Loads from environment variables and .env file.
 """
+from datetime import date
 from typing import Optional
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -17,6 +18,9 @@ class Settings(BaseSettings):
     # 1. Environment & Server
     APP_ENV: str = Field("development", description="Environment: development, staging, production")
     ENVIRONMENT: Optional[str] = Field(None, description="Environment alias for deployment (e.g. production)")
+    DEMO_PAYMENT_ENABLED: bool = Field(False, description="Cho phép thanh toán gói AI mô phỏng (không thu tiền); luôn tắt ở production")
+    AI_TRIAL_DAYS: int = Field(14, ge=0, description="Số ngày dùng thử AI cho tài khoản chưa gán gói; 0 = không giới hạn")
+    AI_TRIAL_STARTS_ON: Optional[date] = Field(None, description="Ngày bắt đầu áp dụng dùng thử (YYYY-MM-DD); tài khoản cũ tính từ ngày này. Để trống = chưa áp dụng")
     CORS_ORIGINS: str = Field(
         "http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000,http://127.0.0.1:5173",
         description="Comma-separated list of allowed CORS origins"
@@ -72,12 +76,17 @@ class Settings(BaseSettings):
     CLOUDINARY_API_SECRET: Optional[str] = Field(None, description="Cloudinary API secret")
 
     # 10. OCR hóa đơn (Vintern-1B-v3.5). Cần cài requirements-ocr.txt; tắt thì route trả 503
+    STT_ENGINE: str = Field("auto", description="auto (có model Zipformer -> Zipformer, không thì Groq Whisper) | groq")
+    STT_ZIPFORMER_DIR: str = Field("models/stt/zipformer_vi_voicecash_v3_2", description="Thư mục model Zipformer (tương đối với thư mục BE)")
+    STT_THREADS: int = Field(2, description="Số luồng CPU cho Zipformer")
     OCR_ENABLED: bool = Field(True, description="Bật/tắt API OCR hóa đơn")
     OCR_MODEL_ID: str = Field("5CD-AI/Vintern-1B-v3_5", description="Model Hugging Face dùng để OCR")
     OCR_MAX_TILES: int = Field(2, description="Số ô 448x448 tối đa mỗi ảnh; nhỏ = nhanh hơn trên CPU")
     OCR_MAX_IMAGE_MB: int = Field(8, description="Dung lượng ảnh tối đa (MB)")
     OCR_RESTORE_DIACRITICS: bool = Field(True, description="Thêm dấu cho dòng hóa đơn in không dấu (qua Groq)")
-    OCR_ENGINE: str = Field("auto", description="vintern | gemini | auto (có GPU -> Vintern, chỉ CPU -> Gemini)")
+    OCR_ENGINE: str = Field("auto", description="ppocr | vintern | gemini | auto (có model PP-OCRv6 -> ppocr, không thì có GPU -> Vintern, còn lại Gemini)")
+    OCR_PPOCR_DIR: str = Field("models/ocr", description="Thư mục model PP-OCRv6 (tương đối với thư mục BE)")
+    OCR_THREADS: int = Field(4, description="Số luồng CPU cho PP-OCRv6")
     OCR_GEMINI_MODEL: str = Field("gemini-3.6-flash", description="Model Gemini đọc ảnh khi dùng engine gemini")
     OCR_DEPS_DIR: str = Field(".ocr_deps", description="Thư mục cài riêng transformers 4.44.2 cho Vintern (tương đối với thư mục BE)")
 

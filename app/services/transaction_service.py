@@ -1,3 +1,4 @@
+import logging
 from math import ceil
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import desc
@@ -8,11 +9,11 @@ import unicodedata
 from typing import Optional, Dict, Any, List
 
 from app.services.system_log_service import log_event
+from app.services.store_member_service import recorded_by
 
 # IMPORT CÁC MODELS ĐỐI CHIẾU THEO docs/erd.md
 from app.services.duplicate_guard import (
-    find_duplicate_customer,
-    find_duplicate_supplier,
+    find_exact_party,
     get_or_create_customer_by_name,
     get_or_create_supplier_by_name,
 )
@@ -34,6 +35,8 @@ from app.repositories.product_repository import (
     create_product
 )
 from app.schemas.transaction_schema import TransactionCreateRequest
+
+logger = logging.getLogger(__name__)
 
 
 # ==========================================================
@@ -535,7 +538,7 @@ class TransactionService:
         customer_id = None
         if customer_name:
             # So khớp đã chuẩn hóa (hoa/thường, khoảng trắng) để không tạo khách hàng trùng
-            db_customer, _ = find_duplicate_customer(db, user_id, name=str(customer_name))
+            db_customer = find_exact_party(db, user_id, "customer", str(customer_name))
 
             # TC_TX03_062 & TC_TX03_065: Thu nợ khách hàng yêu cầu khách hàng phải tồn tại và có nợ cần thu
             if groq_intent in ("thu_no_khach_hang", "thu_no_phai_thu"):
@@ -572,7 +575,7 @@ class TransactionService:
         supplier_id = None
         if supplier_name:
             # So khớp đã chuẩn hóa (hoa/thường, khoảng trắng) để không tạo nhà cung cấp trùng
-            db_supplier, _ = find_duplicate_supplier(db, user_id, name=str(supplier_name))
+            db_supplier = find_exact_party(db, user_id, "supplier", str(supplier_name))
 
             # TC_TX03_069 & TC_TX03_072: Trả nợ nhà cung cấp yêu cầu nhà cung cấp phải tồn tại và có nợ cần trả
             if groq_intent in ("tra_no_nha_cung_cap", "tra_no_phai_tra"):
@@ -941,6 +944,7 @@ class TransactionService:
         limit: int = 20,
         intent_type: Optional[str] = None,
         intent_name: Optional[str] = None,
+        hidden_intents: Optional[List[str]] = None,
     ):
         transactions, total = TransactionRepository.get_transactions(
             db=db,
@@ -949,12 +953,14 @@ class TransactionService:
             limit=limit,
             intent_type=intent_type,
             intent_name=intent_name,
+            hidden_intents=hidden_intents,
         )
 
         total_pages = ceil(total / limit) if limit > 0 else 0
         data = []
         from app.services.closing.closing_guard import closed_periods_for_transactions, period_label
         closed_map = closed_periods_for_transactions(db, user_id, transactions)
+        recorders = recorded_by(db, user_id, [t.transaction_id for t in transactions])
 
         for transaction in transactions:
             details = []
@@ -1048,6 +1054,7 @@ class TransactionService:
                     else None
                 ),
                 "details": details,
+                "recorded_by": recorders.get(transaction.transaction_id),
                 "is_closed": transaction.transaction_id in closed_map,
                 "closed_period": (
                     period_label(closed_map[transaction.transaction_id])
@@ -1205,6 +1212,7 @@ class TransactionService:
             ),
             "details": details,
             "materials_used": materials_used,
+            "recorded_by": recorded_by(db, user_id, [transaction.transaction_id]).get(transaction.transaction_id),
             "is_closed": closed is not None,
             "closed_period": period_label(closed) if closed else None,
         }

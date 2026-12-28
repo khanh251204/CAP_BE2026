@@ -14,6 +14,9 @@ class CorrectedItemSchema(BaseModel):
     unit: Optional[str] = Field(None, description="Đơn vị tính (lon, thùng, bao...)")
     unit_price: Optional[float] = Field(None, ge=0, alias="price", description="Đơn giá")
     subtotal: Optional[float] = Field(None, description="Thành tiền do client gửi (Backend sẽ tính lại, không tin tưởng)")
+    unit_conversion: Optional[Dict[str, Any]] = Field(
+        None, description="Hàng mới: 1 đơn vị nhập = factor stock_unit, vd {\"stock_unit\": \"g\", \"factor\": 500}"
+    )
 
 
 class CorrectedTransactionSchema(BaseModel):
@@ -31,6 +34,9 @@ class CorrectedTransactionSchema(BaseModel):
     quantity: Optional[float] = Field(None, description="Số lượng")
     unit: Optional[str] = Field(None, description="Đơn vị tính")
     unit_price: Optional[float] = Field(None, alias="price", description="Đơn giá")
+    unit_conversion: Optional[Dict[str, Any]] = Field(
+        None, description="Hàng mới: 1 đơn vị nhập = factor stock_unit, vd {\"stock_unit\": \"g\", \"factor\": 500}"
+    )
 
     # Trường hợp danh sách sản phẩm (items / products)
     items: Optional[List[CorrectedItemSchema]] = Field(None, description="Danh sách sản phẩm")
@@ -43,6 +49,7 @@ class CorrectedTransactionSchema(BaseModel):
 
     # Thanh toán & Công nợ
     payment_status: Optional[str] = Field(None, alias="payment", description="Trạng thái thanh toán (PAID, PARTIAL, PENDING)")
+    payment_method: Optional[str] = Field(None, description="Cách trả tiền: cash | transfer | card | debt")
     amount_paid: Optional[float] = Field(None, ge=0, description="Số tiền đã trả")
     total_amount: Optional[float] = Field(None, description="Tổng tiền (Backend sẽ tính lại)")
     amount: Optional[float] = Field(None, description="Số tiền (cho chi phí / thu chi)")

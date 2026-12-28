@@ -47,7 +47,9 @@ async def handle_dashboard_report_ws(
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
-    if not PermissionService.has_permission(user_id, "report:read"):
+    # Kênh này giữ kết nối lâu nên không theo kịp lúc chủ đổi quyền: chỉ dành cho chủ sổ
+    access = PermissionService.get_user_access(user_id)
+    if access.owner_id is not None or not access.has("report:read"):
         await websocket.accept()
         await websocket.send_text(json.dumps({
             "event": "ERROR",

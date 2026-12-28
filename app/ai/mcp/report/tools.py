@@ -45,6 +45,33 @@ class ReportTools:
         finally:
             db.close()
 
+    @staticmethod
+    def lookup(
+        user_id: int,
+        payload: Dict[str, Any]
+    ) -> str:
+        """
+        MCP tool (READ-ONLY):
+        Trả lời câu hỏi số liệu của intent tra_cuu theo payload.loai (LookupService).
+        """
+        from app.services.lookup_service import LookupService
+
+        db = SessionLocal()
+        try:
+            return json.dumps(LookupService.lookup(db, user_id, payload), ensure_ascii=False, default=str)
+        except Exception:
+            logger.exception("[Report MCP] Lỗi tra cứu số liệu")
+            return json.dumps(
+                {
+                    "status": "error",
+                    "success": False,
+                    "message": "Có lỗi xảy ra khi tra cứu số liệu."
+                },
+                ensure_ascii=False
+            )
+        finally:
+            db.close()
+
     # =========================================================
     # CHỐT SỔ (CLOSING PERIOD)
     # =========================================================

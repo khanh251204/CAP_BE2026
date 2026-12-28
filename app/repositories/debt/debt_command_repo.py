@@ -29,10 +29,9 @@ class DebtCommandRepository:
         user_id: int,
         db: Session
     ) -> Optional[Supplier]:
-        return db.query(Supplier).filter(
-            Supplier.user_id == user_id,
-            Supplier.supplier_name.ilike(f"%{supplier_name}%")
-        ).first()
+        # Nhiều người khớp tên -> AmbiguousMatchError, không lấy đại người đầu tiên
+        from app.services.party_match_service import SUPPLIER, find_party
+        return find_party(db, user_id, SUPPLIER, supplier_name)
 
     @staticmethod
     def create_supplier(

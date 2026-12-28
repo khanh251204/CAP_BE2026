@@ -21,9 +21,12 @@ from app.services.audio import (
     SpeakerNotVerifiedError,
     ALLOWED_EXTENSIONS
 )
+from app.ai.stt.zipformer_service import auto_stt_service
 from app.services.groq_service import groq_service
 from app.services.gemini_service import gemini_service
 from app.services.system_log_service import log_event
+from app.services.data_consent_service import require_data_consent
+from app.services.ai_usage_service import require_ai_quota
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +102,9 @@ async def _run_stt_pipeline(
         preprocess_start = time.time()
         processed_wav_path = await asyncio.to_thread(
             pipeline.process,
-            original_temp_path
+            original_temp_path,
+            user_id,
+            transcribe_func == auto_stt_service.transcribe and auto_stt_service.uses_zipformer(),
         )
         preprocess_time = time.time() - preprocess_start
         logger.info(f"Audio preprocessing completed in {preprocess_time:.3f}s")
@@ -280,15 +285,16 @@ async def _run_stt_pipeline(
 
 
 STT_PROVIDERS = {
-    "groq": (groq_service, "Groq Whisper"),
+    # App gửi provider=groq: vẫn là "tự chọn" để không phải cài lại app
+    "groq": (auto_stt_service, "STT"),
     "gemini": (gemini_service, "Gemini"),
 }
 
 
-@router.post("/speech/transcriptions", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permission("voice:use"))])
+@router.post("/speech/transcriptions", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permission("voice:use")), Depends(require_data_consent), Depends(require_ai_quota)])
 async def create_transcription(
     file: UploadFile = File(...),
-    provider: Literal["groq", "gemini"] = Query("groq", description="Dịch vụ STT: groq (mặc định) hoặc gemini"),
+    provider: Literal["groq", "gemini"] = Query("groq", description="Dịch vụ STT: groq (mặc định, ưu tiên Zipformer trên máy chủ, dự phòng Groq Whisper) hoặc gemini"),
     user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db)
 ):

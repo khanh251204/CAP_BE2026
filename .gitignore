@@ -78,5 +78,8 @@ graphify-out/
 GEMINI.md
 /CLAUDE.md
 
+# Model OCR (tải bằng scripts/download_ocr_models.py) và model giọng nói Zipformer (chép tay)
+/models/
+
 # Benchmark OCR
 ocr_benchmark/

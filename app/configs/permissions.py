@@ -72,6 +72,9 @@ PERMISSIONS: List[Dict[str, str]] = [
     {"code": "admin_user:read", "module": "ADMIN_USER", "description": "Xem danh sách và chi tiết mọi người dùng"},
     {"code": "admin_user:manage", "module": "ADMIN_USER", "description": "Khóa / mở khóa tài khoản người dùng"},
 
+    # Quyền duy nhất của vai trò Nhân viên quản trị: phải tìm ra một người dùng rồi mới xem được dữ liệu của người đó
+    {"code": "admin_lookup:read", "module": "ADMIN_USER", "description": "Tra cứu từng người dùng: hồ sơ, sản phẩm, giao dịch, nhật ký voice (chỉ xem)"},
+
     {"code": "admin_product:read", "module": "ADMIN_PRODUCT", "description": "Xem sản phẩm của mọi người dùng"},
     {"code": "admin_product:manage", "module": "ADMIN_PRODUCT", "description": "Bật / tắt trạng thái sản phẩm của người dùng"},
 
@@ -110,6 +113,8 @@ DEFAULT_ROLE_PERMISSIONS: Dict[str, List[str]] = {
     "ADMIN": sorted(PERMISSION_CODES),
     # Chủ cửa hàng: toàn bộ nghiệp vụ của cửa hàng mình, không có quyền quản trị hệ thống
     "OWNER": [c for c in _STORE_PERMISSIONS if c not in ("user:delete", "user:assign_role")],
+    # Nhân viên quản trị: không xem được danh sách toàn hệ thống, không sửa được gì
+    "ADMIN_STAFF": ["admin_lookup:read"],
     # Nhân viên bán hàng / thu ngân
     "STAFF": [
         "product:read",
@@ -143,6 +148,8 @@ INTENT_PERMISSIONS: Dict[str, str] = {
     "them_san_pham": "product:create",
     "sua_san_pham": "product:update",
     "xoa_san_pham": "product:delete",
+    # Lưu qua PUT /products/{id}/bom (cùng quyền), không qua bước xác nhận này
+    "khai_dinh_muc": "product:update",
     "nhap_kho": "inventory:manage",
     "xuat_kho": "inventory:manage",
     "hang_hong": "inventory:manage",
@@ -151,5 +158,6 @@ INTENT_PERMISSIONS: Dict[str, str] = {
     "tim_san_pham": "product:read",
     "xem_san_pham": "product:read",
     "bao_cao": "report:read",
+    # tra_cuu: chỉ đọc, không qua bước xác nhận; quyền xem theo từng loai ở intents/tra_cuu/validator.py
     "chot_so": "closing:manage",
 }

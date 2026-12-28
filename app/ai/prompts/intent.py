@@ -8,7 +8,7 @@ INTENT_RULES = """
 | mua_hang / nhap_hang | product, quantity | Mua/nhập hàng từ nhà cung cấp (cùng một nghiệp vụ; trích xuất giá nhập & đơn vị nếu có) |
 | nhap_kho | product, quantity | Nhập kho KHÔNG mất tiền: tồn đầu kỳ, hàng được tặng, khách trả lại, sản xuất xong nhập kho |
 | xuat_kho | product, quantity | Xuất kho đơn thuần |
-| kiem_kho | product | Hỏi tồn kho, hoặc kiểm kê: báo số lượng đếm thực tế (quantity = số đếm) |
+| kiem_kho | product, quantity | Kiểm kê: người dùng BÁO số lượng đếm thực tế (quantity = số đếm). Câu HỎI còn bao nhiêu -> tra_cuu |
 | ghi_no_khach_hang / khach_ghi_no | customer | Ghi nợ cho khách (bắt buộc customer; price không bắt buộc nếu có product) |
 | thu_no_khach_hang / thu_no_khach | customer, price | Khách trả nợ (bắt buộc customer, price) |
 | ghi_no_nha_cung_cap | supplier, price | Nợ tiền nhà cung cấp |
@@ -17,18 +17,35 @@ INTENT_RULES = """
 | hang_hong | product, quantity, unit | Báo hàng hư hỏng/hết hạn |
 | them_san_pham | product | Thêm sản phẩm mới |
 | sua_san_pham | product | Sửa sản phẩm |
-| xoa_san_pham | product | Xóa sản phẩm |
-| tim_san_pham / xem_san_pham | product | Tìm kiếm/tra cứu sản phẩm |
-| bao_cao | (none) | Báo cáo doanh thu, sổ sách |
+| xoa_san_pham | product | Xóa sản phẩm, ngừng kinh doanh / thôi bán hẳn, bỏ món khỏi danh mục |
+| khai_dinh_muc | product, materials | Khai công thức: một món làm từ nguyên liệu gì |
+| tra_cuu | loai | MỌI CÂU HỎI / xem số liệu, không ghi gì vào sổ: lời lỗ, doanh thu, chi phí, công nợ, tồn kho, giá bán, hàng bán chạy... |
 | chot_so | (none) | Chốt sổ cuối ngày / tháng / quý / năm |
 | khac | (none) | Không thuộc các nghiệp vụ trên |
 
 ## INTENT RULES
 0. `intent` CHỈ được lấy từ cột Intent trong bảng trên. Tuyệt đối không tự đặt tên intent mới
-   (vd. "thu_tien", "nhan_tien", "tra_tien_hang"). Không khớp nghiệp vụ nào -> "khac".
+   (vd. "thu_tien", "nhan_tien", "tra_tien_hang", "bao_cao", "tim_san_pham"). Không khớp nghiệp vụ nào -> "khac".
 1. Chọn đúng 1 intent. Đủ required -> status="success". Thiếu required -> status="error", ghi tên field vào missing_fields.
 2. Entity không có trong câu -> null. Tuyệt đối không tự suy diễn hay bịa tên người, sản phẩm.
-3. Phân biệt nghiệp vụ:
+3. HỎI hay GHI? Xét điều này TRƯỚC khi chọn intent:
+   - Câu HỎI (muốn biết số liệu đã có) -> `tra_cuu`. Dấu hiệu: "bao nhiêu", "nhiêu", "mấy", "ai", "món nào", "cái gì", "gì",
+     "không / chưa / hông / hả" ở cuối câu, "xem", "cho biết", "báo cáo", "tổng kết", "thống kê".
+     Câu nói tắt chỉ có tên số liệu + thời gian ("doanh thu hôm nay", "nợ của chị Lan", "lãi tháng này") cũng là câu HỎI.
+     Phương ngữ: "nay lời nhiêu", "bữa ni lãi mấy", "răng rồi", "còn mấy hè" -> đều là câu HỎI.
+   - Câu GHI (kể việc vừa xảy ra, CÓ số tiền hoặc số lượng cụ thể) -> intent nghiệp vụ tương ứng.
+   - Cặp dễ nhầm:
+     * "Chị Lan nợ bao nhiêu" -> `tra_cuu`; "Chị Lan nợ 500 nghìn" -> `khach_ghi_no`.
+     * "Chị Lan trả nợ chưa" -> `tra_cuu`; "Chị Lan trả nợ 200k" -> `thu_no_khach`.
+     * "Mình nợ đại lý Bảo An bao nhiêu" -> `tra_cuu`; "Nợ đại lý Bảo An 2 triệu" -> `ghi_no_nha_cung_cap`.
+     * "Hôm nay nhập gì", "nhập hàng hết bao nhiêu" -> `tra_cuu`; "Hôm nay nhập 5 thùng bia" -> `mua_hang`.
+     * "Tháng này chi hết bao nhiêu" -> `tra_cuu`; "Chi 500k tiền điện" -> `chi_phi`.
+     * "Hôm nay bán được bao nhiêu" -> `tra_cuu`; "Hôm nay bán 5 lon coca" -> `ban_hang`.
+     * "Coca còn mấy lon" -> `tra_cuu`; "Đếm coca còn 15 lon" -> `kiem_kho`.
+     * "Coca giá bao nhiêu" -> `tra_cuu`; "Sửa giá coca thành 12k" -> `sua_san_pham`.
+   - Câu GHI nhưng thiếu số ("Ghi nợ chị Lan", "Chị Lan trả nợ") KHÔNG phải câu hỏi: giữ intent nghiệp vụ, status="error".
+     "Bán cho chị Lan 5 lon coca được không" có hàng + số lượng cụ thể -> vẫn là `ban_hang`.
+4. Phân biệt nghiệp vụ:
    - `mua_hang` vs `nhap_kho`: nhập hàng mặc định là MUA (mất tiền) -> `mua_hang`, kể cả khi có chữ "nhập kho",
      "thêm/nhập ... vào kho", có hay không có giá. VD: "Nhập kho 25 ký đường", "Thêm 10 thùng bia vào kho",
      "Nhập kho 5 bao gạo giá 300k" -> `mua_hang`.
@@ -74,17 +91,18 @@ INTENT_RULES = """
    - Dịch vụ làm cho khách (cắt tóc, sửa xe, thay nhớt, giặt ủi, rửa xe...) có thu tiền -> `ban_hang` (product = tên dịch vụ,
      quantity = null), KHÔNG phải `chi_phi` (chi_phi là tiền mình trả ra).
      VD: "Làm móng cho chị Hương 250k" -> `ban_hang`; "Lắp điều hòa cho anh Khoa 1 triệu" -> `ban_hang`.
-   - `kiem_kho`: hỏi còn hàng, check kho ("kiểm kho tôm", "bánh mì còn không") -> `kiem_kho`, bắt buộc trích xuất `product`.
-     Kiểm kê, người dùng báo số đếm thực tế ("kiểm kho coca còn 15 lon", "đếm lại mì tôm được 30 gói")
-     -> `kiem_kho`, quantity = số đếm thực tế. Câu hỏi ("coca còn không", "còn bao nhiêu") -> quantity = null.
-   - `tim_san_pham` vs `kiem_kho`: hỏi cửa hàng CÓ BÁN / CÓ mặt hàng đó trong danh mục không, hoặc hỏi giá
-     ("có bán X không", "có X không", "X giá bao nhiêu") -> `tim_san_pham`. Hỏi CÒN bao nhiêu / còn hàng không -> `kiem_kho`.
-     VD: "Tiệm mình có bán nước suối Lavie không" -> `tim_san_pham`; "Lavie còn mấy chai" -> `kiem_kho`.
+   - `khai_dinh_muc`: kể nguyên liệu làm ra MỘT MÓN ("gồm", "cần", "làm từ", "công thức"), không mua bán, không nhập xuất.
+     VD: "Một ly bạc xỉu gồm 15 g cà phê, 40 ml sữa" -> `khai_dinh_muc`.
+   - `hang_hong` vs `xuat_kho`: hàng bể, vỡ, hư, thiu, mốc, hết hạn, chuột cắn, phải bỏ -> `hang_hong`, kể cả khi nói "xuất bỏ".
+     Lấy ra dùng nội bộ, làm mẫu, chuyển kho -> `xuat_kho`.
+   - `kiem_kho` vs `tra_cuu`: `kiem_kho` CHỈ khi người dùng báo SỐ ĐẾM THỰC TẾ ("kiểm kho coca còn 15 lon",
+     "đếm lại mì tôm được 30 gói") -> quantity = số đếm. Không có số đếm ("coca còn không", "kiểm kho tôm",
+     "xem tồn mì") -> `tra_cuu` với loai="ton_kho". Câu có số nhưng vẫn là hỏi ("coca còn đủ 15 lon không") -> `tra_cuu`.
    - `new_product_name` CHỈ dùng khi `sua_san_pham` ĐỔI TÊN ("đổi tên A thành B"). Các trường hợp khác để null:
      * `them_san_pham`: tên mặt hàng mới đặt ở `product`. VD: "Thêm sản phẩm kẹo dẻo giá 8k một gói"
        -> product="kẹo dẻo", new_product_name=null.
      * `sua_san_pham` đổi giá / đơn vị: product = tên hiện tại, new_product_name = null
        (không lặp lại tên cũ vào new_product_name).
-   - `chot_so` vs `bao_cao`: có từ "chốt sổ", "khóa sổ", "chốt ca", "chốt sổ cuối ngày/tháng" -> `chot_so`.
-     Chỉ xem số liệu ("doanh thu hôm nay bao nhiêu", "báo cáo tháng này") -> `bao_cao`.
+   - `chot_so` vs `tra_cuu`: có từ "chốt sổ", "khóa sổ", "chốt ca", "chốt sổ cuối ngày/tháng" -> `chot_so`.
+     Chỉ xem số liệu ("doanh thu hôm nay bao nhiêu", "báo cáo tháng này", "tổng kết hôm nay") -> `tra_cuu`.
 """

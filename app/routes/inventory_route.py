@@ -5,14 +5,16 @@ from typing import Dict, Any
 
 from app.configs.database import get_db
 from app.controllers.inventory_controller import InventoryController
+from app.configs.cost_guard import CostGuardRoute
 from app.configs.jwt import get_current_user_id, require_permission
 from app.schemas.inventory_schema import (
     InventoryImportRequest,
     InventorySellRequest,
     InventoryCheckStockRequest,
 )
+from app.services.restock_service import DEFAULT_COVER_DAYS, MAX_COVER_DAYS, RestockService
 
-router = APIRouter()
+router = APIRouter(route_class=CostGuardRoute)
 
 
 @router.post("/purchases", response_model=Dict[str, Any], status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permission("transaction:purchase"))])
@@ -39,6 +41,16 @@ def sell_goods(
     if not result.get("success"):
         raise HTTPException(status_code=400, detail=result.get("message"))
     return result
+
+
+@router.get("/inventory/restock-suggestions", response_model=Dict[str, Any], dependencies=[Depends(require_permission("inventory:read"))])
+def restock_suggestions(
+    cover_days: int = Query(DEFAULT_COVER_DAYS, ge=1, le=MAX_COVER_DAYS, description="Muốn hàng đủ bán mấy ngày"),
+    db: Session = Depends(get_db),
+    user_id: int = Depends(get_current_user_id)
+):
+    """Gợi ý nhập hàng: tính từ lượng bán trung bình mỗi ngày và tồn kho hiện tại"""
+    return RestockService.suggest(db, user_id, cover_days)
 
 
 @router.get("/inventory/stock", response_model=Dict[str, Any], dependencies=[Depends(require_permission("inventory:read"))])

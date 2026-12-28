@@ -15,6 +15,7 @@ from app.schemas.supplier_schema import (
     PaginatedSupplierListResponse,
 )
 from app.controllers.debt_controller import DebtController
+from app.services.bank_account_service import BankAccountService
 from app.schemas.debt_schema import (
     FIFODebtPaymentRequest,
     SupplierFIFOPaymentResponse,
@@ -127,7 +128,7 @@ def delete_supplier(
     "/suppliers/{supplier_id}/debts",
     response_model=SupplierDebtListResponse,
     summary="Danh sách công nợ chi tiết của nhà cung cấp kèm sản phẩm (Mục 18)",
-    dependencies=[Depends(require_permission("debt:read"))],
+    dependencies=[Depends(require_permission("debt:read")), Depends(require_permission("supplier:read"))],
 )
 def get_supplier_debts(
     supplier_id: int = Path(..., ge=1, description="ID nhà cung cấp"),
@@ -146,7 +147,7 @@ def get_supplier_debts(
     response_model=CreateSupplierDebtResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Ghi nợ mới với nhà cung cấp (PAYABLE)",
-    dependencies=[Depends(require_permission("debt:manage"))],
+    dependencies=[Depends(require_permission("debt:manage")), Depends(require_permission("supplier:read"))],
 )
 def create_supplier_debt(
     supplier_id: int = Path(..., ge=1, description="ID nhà cung cấp"),
@@ -168,7 +169,7 @@ def create_supplier_debt(
     "/suppliers/{supplier_id}/debt-payments",
     response_model=SupplierFIFOPaymentResponse,
     summary="Thanh toán tổng công nợ nhà cung cấp theo thuật toán FIFO (Mục 14)",
-    dependencies=[Depends(require_permission("debt:manage"))],
+    dependencies=[Depends(require_permission("debt:manage")), Depends(require_permission("supplier:read"))],
 )
 def pay_supplier_debt_fifo(
     supplier_id: int = Path(..., ge=1, description="ID nhà cung cấp"),
@@ -178,7 +179,7 @@ def pay_supplier_debt_fifo(
 ):
     return DebtService.pay_supplier_debts_fifo(
         supplier_id=supplier_id,
-        account_id=request.account_id,
+        account_id=BankAccountService.payment_account_id(db, user_id, request.account_id, request.payment_method),
         amount=request.amount,
         payment_date=request.payment_date,
         note=request.note,

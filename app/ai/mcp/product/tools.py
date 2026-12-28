@@ -129,6 +129,22 @@ class ProductTools:
             db.close()
 
     @staticmethod
+    def prepare_bom_draft(
+        payload: dict,
+        user_id: int
+    ):
+        """MCP tool: ghép món + nguyên liệu trong câu nói với danh mục để điền sẵn màn khai định mức. Không ghi DB."""
+        from app.services.bom_draft_service import BomDraftService
+
+        db = SessionLocal()
+        try:
+            return BomDraftService(db).prepare(
+                user_id, payload.get("dish") or "", payload.get("materials") or [], payload.get("batch")
+            )
+        finally:
+            db.close()
+
+    @staticmethod
     def get_products_with_stock(
         user_id: int
     ):

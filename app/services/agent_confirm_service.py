@@ -6,6 +6,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.schemas.agent_schema import AgentConfirmRequest, CorrectedTransactionSchema
+from app.services.unit_conversion_service import UNIT_CONVERSION_KEY
 from app.services.data_lake_service import DataLakeService
 from app.models.voice_record_model import VoiceRecord
 from app.models.transaction_model import Transaction
@@ -16,7 +17,76 @@ logger = logging.getLogger(__name__)
 STOCK_INTENTS = ("nhap_kho", "xuat_kho", "hang_hong", "kiem_kho")
 
 
+def _new_product_of_line(orig_items: Any, idx: int, name: Any) -> Any:
+    """Thông tin hàng mới (new_product) của dòng này ở bản nháp: khớp theo tên trước, rồi tới vị trí. None nếu không có."""
+    lines = [x for x in orig_items if isinstance(x, dict)]
+    key = str(name or "").strip().lower()
+    line = next((x for x in lines if key and str(x.get("product_name") or "").strip().lower() == key), None)
+    if line is None and idx < len(lines) and len(lines) == len(orig_items):
+        line = lines[idx]
+    spec = (line or {}).get("new_product")
+    return {**spec, **({"product_name": name} if name else {})} if isinstance(spec, dict) else None
+
+
 class AgentConfirmService:
+    @staticmethod
+    def _apply_party(payload: Dict[str, Any], corr_dict: Dict[str, Any], user_id: int, kind: str) -> None:
+        """
+        Người dùng đổi khách / nhà cung cấp ở màn Xác nhận. Đổi TÊN mà không kèm id thì phải tìm lại người
+        theo tên mới: giữ id cũ sẽ ghi tiền và công nợ vào nhầm người.
+        """
+        from app.configs.database import get_db_session
+        from app.repositories.inventory.inventory_lookup_repo import AmbiguousMatchError
+        from app.services.duplicate_guard import normalize_name
+        from app.services.party_match_service import LABELS, find_party, party_id, party_name
+
+        id_key, name_key, note_key = f"{kind}_id", f"{kind}_name", f"{kind}_note"
+        old_id, old_name = payload.get(id_key), payload.get(name_key)
+        renamed = name_key in corr_dict or kind in corr_dict
+        new_name = corr_dict.get(name_key) or corr_dict.get(kind)
+        if renamed:
+            payload[name_key] = new_name
+        if id_key in corr_dict:
+            payload[id_key] = corr_dict[id_key]
+            if corr_dict[id_key]:
+                # Đã chọn người có sẵn: không tạo mới nữa
+                payload.pop(f"new_{kind}", None)
+            if corr_dict[id_key] != old_id:
+                payload.pop(note_key, None)
+            return
+        if not renamed or normalize_name(new_name) == normalize_name(old_name):
+            return
+
+        payload.pop(id_key, None)
+        payload.pop(note_key, None)
+        if not new_name:
+            payload.pop(f"new_{kind}", None)
+            return
+        if not old_id:
+            return  # bản nháp chưa gắn với ai: bước lưu tự tìm theo tên mới (resolve_customer_id / resolve_supplier_id)
+        db = get_db_session()
+        try:
+            row = find_party(db, user_id, kind, new_name)
+            if row:
+                payload[id_key], payload[name_key] = party_id(row), party_name(row)
+                payload.pop(f"new_{kind}", None)
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Không tìm thấy {LABELS[kind]} '{new_name}'. Vui lòng thêm {LABELS[kind]} này trước.",
+                )
+        except AmbiguousMatchError as amb:
+            # 422, không dùng 409: app hiểu 409 ở bước xác nhận là "kỳ đã chốt sổ"
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    f"Có nhiều {LABELS[kind]} tên '{new_name}': {', '.join(amb.candidates[:3])}. "
+                    "Vui lòng ghi thêm mô tả hoặc số cuối điện thoại vào sau tên."
+                ),
+            )
+        finally:
+            db.close()
+
     @staticmethod
     def validate_and_prepare_payload(
         pending_payload: Dict[str, Any],
@@ -154,20 +224,25 @@ class AgentConfirmService:
         if corr_dict.get("items"):
             calc_total = 0.0
             recalculated_items = []
-            for it in corr_dict["items"]:
+            orig_items = pending_payload.get("items") or []
+            for idx, it in enumerate(corr_dict["items"]):
                 it_dict = it if isinstance(it, dict) else it.model_dump(exclude_unset=True)
                 qty = float(it_dict.get("quantity") or 0)
                 price = float(it_dict.get("unit_price") if it_dict.get("unit_price") is not None else (it_dict.get("price") or 0))
                 # Backend tính lại subtotal - BỎ QUA subtotal client gửi
                 subtotal = qty * price
                 calc_total += subtotal
+                p_name = it_dict.get("product_name") or it_dict.get("product")
+                new_prod_spec = None if it_dict.get("product_id") else _new_product_of_line(orig_items, idx, p_name)
                 recalculated_items.append({
                     "product_id": it_dict.get("product_id"),
-                    "product_name": it_dict.get("product_name") or it_dict.get("product"),
+                    "product_name": p_name,
                     "quantity": qty,
                     "unit": it_dict.get("unit") or "",
                     "unit_price": price,
-                    "subtotal": subtotal
+                    "subtotal": subtotal,
+                    **({"new_product": new_prod_spec} if new_prod_spec else {}),
+                    **({UNIT_CONVERSION_KEY: it_dict[UNIT_CONVERSION_KEY]} if it_dict.get(UNIT_CONVERSION_KEY) else {}),
                 })
             payload["items"] = recalculated_items
             payload["total_amount"] = calc_total
@@ -200,16 +275,13 @@ class AgentConfirmService:
             payload["unit_price"] = price
             payload["subtotal"] = subtotal
             payload["total_amount"] = subtotal
+            payload.pop(UNIT_CONVERSION_KEY, None)
+            if corr_dict.get(UNIT_CONVERSION_KEY):
+                payload[UNIT_CONVERSION_KEY] = corr_dict[UNIT_CONVERSION_KEY]
 
         # Cập nhật thông tin đối tác & thanh toán
-        if "customer_name" in corr_dict or "customer" in corr_dict:
-            payload["customer_name"] = corr_dict.get("customer_name") or corr_dict.get("customer")
-        if "customer_id" in corr_dict:
-            payload["customer_id"] = corr_dict["customer_id"]
-        if "supplier_name" in corr_dict or "supplier" in corr_dict:
-            payload["supplier_name"] = corr_dict.get("supplier_name") or corr_dict.get("supplier")
-        if "supplier_id" in corr_dict:
-            payload["supplier_id"] = corr_dict["supplier_id"]
+        AgentConfirmService._apply_party(payload, corr_dict, user_id, "customer")
+        AgentConfirmService._apply_party(payload, corr_dict, user_id, "supplier")
         if "payment_status" in corr_dict or "payment" in corr_dict:
             payload["payment_status"] = corr_dict.get("payment_status") or corr_dict.get("payment")
         if "amount_paid" in corr_dict and corr_dict["amount_paid"] is not None:

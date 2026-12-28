@@ -32,7 +32,7 @@ _manage_perm = Depends(require_permission("admin_user:manage"))
 
 @router.get(
     "/catalog",
-    summary="Danh mục 17 AI Intents & các gói hiện có",
+    summary="Danh mục 16 AI Intents & các gói hiện có",
     description="Trả về danh mục đầy đủ 17 intent (tên, nhóm, alias, mô tả) và các gói dịch vụ kèm thống kê tiết kiệm prompt/token.",
     dependencies=[_read_perm],
 )
@@ -63,7 +63,7 @@ def list_ai_plans(db: Session = Depends(get_db)):
 @router.put(
     "/plans/{plan_code}",
     summary="Tạo mới hoặc cập nhật gói AI",
-    description="VD: Tạo gói `basic_50k` chỉ mở `['ban_hang', 'mua_hang']`, tắt multi-item & OCR.",
+    description="`daily_limit` = số câu AI mỗi ngày, null = không giới hạn.",
     dependencies=[_manage_perm],
 )
 def upsert_ai_plan(
@@ -83,6 +83,7 @@ def upsert_ai_plan(
             allow_multi_item=body.allow_multi_item,
             allow_ocr=body.allow_ocr,
             admin_id=current_admin_id,
+            daily_limit=body.daily_limit if "daily_limit" in body.model_fields_set else ...,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
@@ -121,7 +122,7 @@ def delete_ai_plan(
 @router.get(
     "/users",
     summary="Danh sách cấu hình AI theo tài khoản",
-    description="Lọc theo từ khóa (tên/email/SĐT) hoặc `plan_code` (vd: `basic_50k`, `standard`, `pro`, `custom`, `default`).",
+    description="Lọc theo từ khóa (tên/email/SĐT) hoặc `plan_code` (vd: `standard`, `pro`, `custom`, `default`).",
     dependencies=[_read_perm],
 )
 def list_user_ai_features(
@@ -153,7 +154,7 @@ def get_user_ai_feature(user_id: int, db: Session = Depends(get_db)):
     "/users/{user_id}",
     summary="Gán gói hoặc tùy chỉnh intent AI cho tài khoản",
     description=(
-        "Gửi `{\"plan_code\": \"basic_50k\"}` để áp nhanh gói 50k (2 intent), hoặc gửi "
+        "Gửi `{\"plan_code\": \"standard\", \"duration_days\": 30}` để gán gói, hoặc gửi "
         "`{\"allowed_intents\": [\"ban_hang\", \"mua_hang\", \"chi_phi\"], \"allow_multi_item\": false, \"allow_ocr\": false}` "
         "để bật/tắt tùy chỉnh từng chức năng. Có hiệu lực ngay lập tức (xóa cache)."
     ),
@@ -176,6 +177,7 @@ def update_user_ai_feature(
             allow_multi_item=body.allow_multi_item,
             allow_ocr=body.allow_ocr,
             note=body.note,
+            duration_days=body.duration_days,
             admin_id=current_admin_id,
         )
     except ValueError as exc:
@@ -219,6 +221,7 @@ def bulk_assign_ai_features(
             allow_multi_item=body.allow_multi_item,
             allow_ocr=body.allow_ocr,
             note=body.note,
+            duration_days=body.duration_days,
             admin_id=current_admin_id,
         )
     except ValueError as exc:

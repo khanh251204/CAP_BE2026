@@ -27,6 +27,11 @@ from app.models.product_unit_model import ProductUnit
 from app.models.audit_log_model import AuditLog
 from app.models.app_setting_model import AppSetting
 from app.models.user_ai_feature_model import UserAIFeature
+from app.models.ai_usage_daily_model import AIUsageDaily
+from app.models.receiving_bank_account_model import ReceivingBankAccount
+from app.models.user_data_consent_model import UserDataConsent
+from app.models.checked_invoice_model import CheckedInvoice
+from app.models.store_member_model import StoreInvite, StoreMember
 
 __all__ = [
     "User",
@@ -60,6 +65,8 @@ __all__ = [
     "AuditLog",
     "AppSetting",
     "UserAIFeature",
+    "AIUsageDaily",
+    "ReceivingBankAccount",
 ]
 from app.models.user_lock_history_model import UserLockHistory
 

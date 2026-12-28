@@ -22,6 +22,10 @@ from app.services.inactivity_reminder_service import InactivityReminderScheduler
 from app.api.stt import router as stt_router
 from app.routes import inventory_route
 from app.routes.auth_route import router as auth_router, me_router
+from app.routes.bank_account_route import bank_account_router
+from app.routes.data_consent_route import data_consent_router
+from app.routes.invoice_check_route import invoice_check_router
+from app.routes.store_member_route import membership_router, store_owner_router
 from app.routes.bom_route import bom_router
 from app.routes.product_unit_route import product_unit_router
 from app.routes.closing_route import router as closing_router
@@ -32,6 +36,7 @@ from app.routes.notification_route import router as notification_router
 from app.routes.ocr_route import router as ocr_router
 from app.routes.product_route import router as product_router
 from app.routes.report_route import router as report_router
+from app.routes.revenue_book_route import revenue_book_router
 from app.routes.supplier_route import supplier_router
 from app.routes.transaction_route import transaction_router
 
@@ -41,6 +46,7 @@ from app.routes.admin_dataset_route import router as admin_dataset_router
 from app.routes.admin_product_route import router as admin_product_router
 from app.routes.admin_transaction_route import router as admin_transaction_router
 from app.routes.admin_user_route import router as admin_user_router
+from app.routes.admin_lookup_route import router as admin_lookup_router
 from app.routes.admin_voice_route import router as admin_voice_router
 from app.routes.admin_system_log_route import router as admin_system_log_router
 from app.routes.admin_notification_route import router as admin_notification_router
@@ -48,6 +54,9 @@ from app.routes.admin_rbac_route import router as admin_rbac_router, ui_router a
 from app.routes.admin_closing_route import router as admin_closing_router
 from app.routes.admin_audit_route import router as admin_audit_router
 from app.routes.admin_ai_feature_route import router as admin_ai_feature_router
+from app.routes.subscription_route import router as subscription_router
+from app.routes.admin_shop_route import router as admin_shop_router
+from app.routes.mobile_theme_route import mobile_theme_router, router as admin_mobile_theme_router
 
 
 @asynccontextmanager
@@ -71,6 +80,10 @@ async def lifespan(app: FastAPI):
             logger.info(f"[RBAC] Đồng bộ danh mục quyền: {rbac_summary}")
     except Exception as e:
         logger.warning(f"[RBAC] Bỏ qua đồng bộ danh mục quyền: {e}")
+
+    # 1d. Nạp sẵn model nhận giọng nói
+    from app.ai.stt.zipformer_service import zipformer_service
+    zipformer_service.preload_in_background()
 
     # 2. Khởi động Closing Scheduler
     try:
@@ -171,6 +184,11 @@ CORE_ROUTERS = [
     auth_router,
     me_router,
     product_router,
+    bank_account_router,
+    data_consent_router,
+    invoice_check_router,
+    store_owner_router,
+    membership_router,
     bom_router,
     product_unit_router,
     groq_router,
@@ -179,8 +197,11 @@ CORE_ROUTERS = [
     customer_router,
     supplier_router,
     report_router,
+    revenue_book_router,
     closing_router,
     stt_router,
+    mobile_theme_router,
+    subscription_router,
 ]
 
 
@@ -194,6 +215,7 @@ ADMIN_ROUTERS = [
     admin_product_router,
     admin_transaction_router,
     admin_user_router,
+    admin_lookup_router,
     admin_voice_router,
     admin_system_log_router,
     admin_notification_router,
@@ -202,6 +224,8 @@ ADMIN_ROUTERS = [
     admin_closing_router,
     admin_audit_router,
     admin_ai_feature_router,
+    admin_shop_router,
+    admin_mobile_theme_router,
 ]
 
 

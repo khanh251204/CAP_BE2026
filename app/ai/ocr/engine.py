@@ -14,7 +14,7 @@ import threading
 import time
 from typing import Dict
 
-from app.ai.ocr.text_utils import collapse_repeats
+from app.ai.ocr.text_utils import collapse_repeats, numbers
 
 logger = logging.getLogger(__name__)
 
@@ -135,9 +135,20 @@ class VinternEngine:
                 "latency_ms": round((time.perf_counter() - start) * 1000, 1)}
 
 
+_ppocr = None
 _vintern = None
 _gemini = None
 _engine_lock = threading.Lock()
+
+
+def _get_ppocr():
+    global _ppocr
+    from app.configs.settings import settings
+    from app.ai.ocr.ppocr_engine import PPOcrEngine
+    with _engine_lock:
+        if _ppocr is None:
+            _ppocr = PPOcrEngine(settings.OCR_PPOCR_DIR, threads=settings.OCR_THREADS)
+        return _ppocr
 
 
 def _get_vintern() -> VinternEngine:
@@ -170,26 +181,55 @@ def _has_gpu() -> bool:
 
 def resolve_engine_name() -> str:
     """
-    OCR_ENGINE: vintern | gemini | auto (mặc định).
-    auto: có GPU -> Vintern (vài giây/ảnh); chỉ có CPU -> Gemini, vì Vintern trên CPU mất 4-5 phút/hóa đơn thật.
+    OCR_ENGINE: ppocr | vintern | gemini | auto (mặc định).
+    auto: đã có model PP-OCRv6 -> ppocr (vài giây/ảnh trên CPU); chưa có thì có GPU -> Vintern, chỉ có CPU -> Gemini.
     """
     from app.configs.settings import settings
     choice = (settings.OCR_ENGINE or "auto").lower()
-    if choice in ("vintern", "gemini"):
+    if choice in ("ppocr", "vintern", "gemini"):
         return choice
+    from app.ai.ocr.ppocr_engine import is_installed
+    if is_installed(settings.OCR_PPOCR_DIR):
+        return "ppocr"
     return "vintern" if _has_gpu() else "gemini"
 
 
+PPOCR_MODEL = "PP-OCRv6_small"
+MIN_CONFIDENCE = 0.75
+
+
+def readable(read: Dict) -> bool:
+    """Chữ đọc được có dùng được không: đủ tin cậy và có ít nhất một số tiền (từ 4 chữ số)."""
+    return read["confidence"] >= MIN_CONFIDENCE and any(len(n) >= 4 for n in numbers(read["text"]))
+
+
 def extract_text(image) -> Dict:
-    """Ảnh -> {"text", "n_tiles", "latency_ms", "engine", "model"}. Vintern lỗi thì chuyển sang Gemini (nếu có khóa)."""
+    """Ảnh -> {"text", "n_tiles", "latency_ms", "engine", "model"}. Engine chạy trên máy lỗi hoặc đọc không ra thì chuyển sang Gemini (nếu có khóa)."""
     from app.configs.settings import settings
     name = resolve_engine_name()
+    has_gemini = bool(settings.GEMINI_API_KEY or os.getenv("GEMINI_API_KEY"))
+    if name == "ppocr":
+        try:
+            read = {**_get_ppocr().extract_text(image), "engine": "ppocr", "model": PPOCR_MODEL}
+        except Exception as e:  # noqa: BLE001 - lỗi nạp model hay lỗi khi đọc đều còn Gemini dự phòng
+            if not has_gemini:
+                raise
+            logger.warning("[OCR] PP-OCRv6 lỗi (%s), chuyển sang Gemini", e)
+        else:
+            if readable(read) or not has_gemini:
+                return read
+            logger.info("[OCR] PP-OCRv6 đọc chưa rõ (tin cậy %s), chuyển sang Gemini", read["confidence"])
+            try:
+                return {**_get_gemini().extract_text(image), "engine": "gemini", "model": settings.OCR_GEMINI_MODEL}
+            except Exception as e:  # noqa: BLE001 - có chữ đọc được vẫn hơn là báo lỗi
+                logger.warning("[OCR] Gemini lỗi (%s), dùng chữ PP-OCRv6 đã đọc", e)
+                return read
     if name == "vintern":
         logger.info("[OCR] Đang đọc ảnh bằng engine=vintern | model=%s", settings.OCR_MODEL_ID)
         try:
             return {**_get_vintern().extract_text(image), "engine": "vintern", "model": settings.OCR_MODEL_ID}
         except OcrUnavailableError as e:
-            if not (settings.GEMINI_API_KEY or os.getenv("GEMINI_API_KEY")):
+            if not has_gemini:
                 raise
             logger.warning(
                 "[OCR] Vintern (%s) không dùng được (%s), chuyển sang engine=gemini | model=%s",

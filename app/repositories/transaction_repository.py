@@ -1,6 +1,6 @@
 from typing import Optional
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import desc, select, func
+from sqlalchemy import desc, or_, select, func
 
 from app.models.transaction_model import Transaction
 from app.models.customer_model import Customer
@@ -42,6 +42,7 @@ class TransactionRepository:
         limit: int = 20,
         intent_type: Optional[str] = None,
         intent_name: Optional[str] = None,
+        hidden_intents: Optional[list] = None,
     ):
         stmt = (
             select(Transaction)
@@ -87,6 +88,11 @@ class TransactionRepository:
             count_stmt = count_stmt.filter(
                 Intent.intent_name.ilike(f"%{intent_name.strip()}%")
             )
+
+        if hidden_intents:
+            hidden_ids = select(Intent.intent_id).where(Intent.intent_name.in_(hidden_intents))
+            visible = or_(Transaction.intent_id.is_(None), Transaction.intent_id.not_in(hidden_ids))
+            stmt, count_stmt = stmt.filter(visible), count_stmt.filter(visible)
 
         total = db.scalar(count_stmt) or 0
 

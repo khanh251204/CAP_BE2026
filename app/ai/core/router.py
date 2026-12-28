@@ -15,9 +15,11 @@ from app.ai.intents.tim_san_pham.handler import TimSanPhamHandler
 from app.ai.intents.chi_phi.handler import ChiPhiHandler
 from app.ai.intents.hang_hong.handler import HangHongHandler
 from app.ai.intents.bao_cao.handler import BaoCaoHandler
+from app.ai.intents.tra_cuu.handler import TraCuuHandler
 from app.ai.intents.nhap_kho.handler import NhapKhoHandler
 from app.ai.intents.xuat_kho.handler import XuatKhoHandler
 from app.ai.intents.chot_so.handler import ChotSoHandler
+from app.ai.intents.khai_dinh_muc.handler import KhaiDinhMucHandler
 
 _mua_hang = MuaHangHandler()
 _ban_hang = BanHangHandler()
@@ -36,6 +38,8 @@ _chi_phi = ChiPhiHandler()
 _hang_hong = HangHongHandler()
 _bao_cao = BaoCaoHandler()
 _chot_so = ChotSoHandler()
+_khai_dinh_muc = KhaiDinhMucHandler()
+_tra_cuu = TraCuuHandler()
 
 HANDLERS = {
     "mua_hang": _mua_hang,
@@ -56,6 +60,8 @@ HANDLERS = {
     "sua_san_pham": _sua_sp,
     "xoa_san_pham": _xoa_sp,
     "kiem_kho": _kiem_kho,
+    "tra_cuu": _tra_cuu,
+    # Tên cũ trước khi gộp vào tra_cuu: giữ để model / dữ liệu cũ vẫn chạy
     "tim_san_pham": _tim_sp,
     "xem_san_pham": _tim_sp,
     "chi_phi": _chi_phi,
@@ -63,6 +69,7 @@ HANDLERS = {
     "hang_hong": _hang_hong,
     "bao_cao": _bao_cao,
     "chot_so": _chot_so,
+    "khai_dinh_muc": _khai_dinh_muc,
 }
 
 

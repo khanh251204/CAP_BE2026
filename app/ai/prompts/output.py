@@ -19,7 +19,10 @@ Return JSON only:
     "date": "string|null",
     "payment": "string|null",
     "category": "string|null",
-    "items": "null | [{\"product\":string,\"quantity\":number|null,\"unit\":string|null,\"price\":number|null,\"total_price\":number|null}] (chỉ khi câu có từ 2 mặt hàng trở lên)"
+    "loai": "string|null (chỉ tra_cuu)",
+    "thoi_gian": "string|null (chỉ tra_cuu)",
+    "items": "null | [{\"product\":string,\"quantity\":number|null,\"unit\":string|null,\"price\":number|null,\"total_price\":number|null}] (chỉ khi câu có từ 2 mặt hàng trở lên)",
+    "materials": "null | [{product,quantity,unit}] (chỉ khai_dinh_muc)"
   },
   "missing_fields": [],
   "message": "string|null"

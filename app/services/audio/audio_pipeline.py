@@ -36,10 +36,20 @@ class AudioPipeline:
         self.noise_suppressor = noise_suppressor or FFmpegNoiseSuppressor()
         self.vad = vad or VoiceActivityDetector()
         self.speaker_verifier = speaker_verifier or DummySpeakerVerifier()
+        self.speech_check = VoiceActivityDetector(vad_mode=1)  # nhạy hơn: âm thanh chưa khử ồn, giọng nhỏ
 
-    def process(self, input_path: str, user_id: Optional[int] = None) -> str:
+    @staticmethod
+    def _temp_wav(suffix: str, cleanup: List[str]) -> str:
+        tmp = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)
+        tmp.close()
+        cleanup.append(tmp.name)
+        return tmp.name
+
+    def process(self, input_path: str, user_id: Optional[int] = None, keep_original: bool = False) -> str:
         """
         Thực hiện toàn bộ pipeline tiền xử lý audio.
+        `keep_original=True` (dùng cho Zipformer): chỉ kiểm tra có tiếng nói, trả nguyên bản ghi 16 kHz. Khử ồn và cắt
+        khoảng lặng cần cho Whisper nhưng làm Zipformer nghe sai ("ba cân" -> "bà cần").
         Trả về đường dẫn file WAV đã qua xử lý.
         Người gọi chịu trách nhiệm xóa file cuối cùng sau khi sử dụng.
         Tất cả các file trung gian (intermediate temp files) được tự động dọn dẹp tại đây.
@@ -58,6 +68,14 @@ class AudioPipeline:
 
             self.decoder.decode_and_normalize(input_path, decoded_path)
             logger.info("Audio decoded & format normalized")
+
+            if keep_original:
+                self.speech_check.process(decoded_path, self._temp_wav("_check.wav", intermediate_files))
+                if self.speaker_verifier.verify(decoded_path, user_id=user_id) is False:
+                    raise SpeakerNotVerifiedError("Không xác định được giọng nói người dùng.")
+                intermediate_files.remove(decoded_path)
+                final_processed_path = decoded_path
+                return final_processed_path
 
             # Bước 2: Noise Suppression -> Khử ồn nền
             tmp_denoised = tempfile.NamedTemporaryFile(suffix="_denoised.wav", delete=False)

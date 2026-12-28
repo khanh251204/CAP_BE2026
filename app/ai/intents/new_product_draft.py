@@ -16,6 +16,7 @@ from app.services.new_product_service import (
     can_create_on_flow,
     default_product_type,
 )
+from app.services.unit_conversion_service import SUGGESTION_KEY, suggest_conversion
 
 PRICE_LABEL = {
     FLOW_PURCHASE: "giá nhập",
@@ -110,7 +111,7 @@ def prepare_new_product(
             "message": f"Sản phẩm '{product_name}' chưa có trong danh mục. Cho mình biết {' và '.join(asks)} để thêm sản phẩm mới.",
         }}
 
-    return {"spec": build_spec(
+    spec = build_spec(
         product_name,
         unit,
         # Nhập hàng: giá người dùng nói là GIÁ NHẬP, không dùng làm giá bán của sản phẩm
@@ -118,7 +119,12 @@ def prepare_new_product(
         product_type=default_product_type(flow, business_type),
         price_from_item=(flow == FLOW_SALE),
         is_service=str(business_type or "").strip().upper() == "SERVICE",
-    )}
+    )
+    if flow in (FLOW_PURCHASE, FLOW_STOCK_IN) and not spec.get("is_service"):
+        conversion = suggest_conversion(product_name, unit, spec["product_type"])
+        if conversion:
+            spec[SUGGESTION_KEY] = conversion  # app hỏi "1 gói bằng bao nhiêu?" ở màn Xác nhận
+    return {"spec": spec}
 
 
 def new_product_note(spec: Dict[str, Any]) -> str:

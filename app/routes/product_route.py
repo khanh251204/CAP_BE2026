@@ -5,10 +5,11 @@ from sqlalchemy.orm import Session
 
 from app.configs.database import get_db
 from app.controllers.product_controller import ProductController
+from app.configs.cost_guard import CostGuardRoute
 from app.configs.jwt import get_current_user_id, require_permission
 
 
-router = APIRouter()
+router = APIRouter(route_class=CostGuardRoute)
 
 # ==========================================
 # GET PRODUCTS WITH STOCK - THEO USER ĐĂNG NHẬP

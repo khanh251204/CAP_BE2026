@@ -418,6 +418,10 @@ class BanHangHandler:
         if new_product_spec:
             stock_suffix = new_product_note(new_product_spec)
 
+        bom_missing = bool(
+            policy == MADE_TO_ORDER and produce_qty > 0 and not new_product_spec and not stock_result.get("bom")
+        )
+
         return {
             "success": True,
             "status": "waiting_confirmation",
@@ -428,9 +432,13 @@ class BanHangHandler:
             "new_customer": is_new_customer,
             "materials": needs_to_json(material_needs),
             # Thành phẩm làm theo đơn nhưng chưa có định mức -> app có thể gợi ý khai báo
-            "bom_missing": bool(
-                policy == MADE_TO_ORDER and produce_qty > 0 and not new_product_spec and not stock_result.get("bom")
-            ),
+            "bom_missing": bom_missing,
+            "bom_missing_products": [{
+                "product_id": payload.get("product_id"),
+                "product_name": payload.get("product_name"),
+                "unit": payload.get("unit"),
+                "unit_price": payload.get("unit_price"),
+            }] if bom_missing and payload.get("product_id") else [],
             "message": (
                 f"{new_customer_question(customer_name) if is_new_customer else ''}"
                 f"{'Nếu đồng ý, hệ thống sẽ tạo khách hàng và ' if is_new_customer else 'Bạn có chắc muốn '}"

@@ -266,7 +266,8 @@ async def ws_closing_endpoint(
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
-    if not PermissionService.has_permission(user_id, "closing:read"):
+    access = PermissionService.get_user_access(user_id)
+    if access.owner_id is not None or not access.has("closing:read"):
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 

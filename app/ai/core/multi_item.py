@@ -41,7 +41,7 @@ _DEBT_TO_GOODS_INTENT = {
 }
 
 # Trường dùng chung cho cả đơn, chép xuống từng dòng
-_SHARED_KEYS = ("customer", "supplier", "payment", "date")
+_SHARED_KEYS = ("customer", "customer_id", "supplier", "supplier_id", "payment", "date")
 _LINE_KEYS = ("product", "quantity", "unit", "price", "total_price")
 
 
@@ -180,8 +180,9 @@ async def build_multi_item_draft(
             return failed
 
         payload = result.get("payload") or {}
-        if payload.get(NEW_PRODUCT_KEY):
-            # Mỗi sản phẩm mới cần đơn vị / loại riêng: tạo ở câu riêng cho rõ ràng
+        if is_sale and payload.get(NEW_PRODUCT_KEY):
+            # Bán: món mới cần đơn vị / loại riêng, tạo ở câu riêng cho rõ ràng.
+            # Nhập hàng: giữ new_product ở từng dòng, app hỏi quy đổi từng món ở màn Xác nhận.
             return {
                 "success": False,
                 "status": "need_information",
@@ -220,6 +221,7 @@ async def build_multi_item_draft(
             "unit": p.get("unit") or "",
             "unit_price": float(price),
             "subtotal": float(subtotal),
+            **({NEW_PRODUCT_KEY: p[NEW_PRODUCT_KEY]} if p.get(NEW_PRODUCT_KEY) else {}),
         })
 
     base = lines[0]["payload"]
@@ -310,6 +312,9 @@ async def build_multi_item_draft(
         "new_supplier": bool(new_party and not is_sale),
         "materials": materials,
         "bom_missing": any(e["result"].get("bom_missing") for e in lines),
+        "bom_missing_products": list({
+            p["product_id"]: p for e in lines for p in e["result"].get("bom_missing_products") or []
+        }.values()),
         "message": message,
     }
 

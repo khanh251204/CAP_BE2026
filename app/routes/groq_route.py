@@ -11,6 +11,7 @@ import re
 from app.services.closing.closing_guard import PERIOD_CLOSED_CODE, is_period_closed_message
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     UploadFile,
     File,
     Depends,
@@ -20,16 +21,19 @@ from fastapi import (
 )
 
 from app.configs.permissions import INTENT_PERMISSIONS
+from app.configs.store_roles import SUPPLIER_DEBT_INTENTS
 from app.services.permission_service import PermissionService
 from app.ai.llm.groq_service import GroqService
 from app.ai.core.agent import Agent as TransactionAgent
 
-from app.schemas.analysis_schema import AnalysisRequest, FormDraftRequest
+from app.schemas.analysis_schema import AnalysisRequest, FormDraftRequest, PartyChoiceRequest
 from app.ai.core.form_draft import FORM_INTENTS, build_entities, describe
 from app.configs.jwt import get_current_user_id, require_permission
 
 from app.ai.rag.normalization_service import NormalizationService
 from app.services.session_store_service import SessionStoreService
+from app.services.data_consent_service import require_data_consent
+from app.services.ai_usage_service import count_one, save_one
 from app.configs.database import get_db
 from sqlalchemy.orm import Session
 
@@ -89,12 +93,13 @@ def get_my_ai_features(
     }
 
 
-@router.post("/agent/messages", dependencies=[Depends(require_permission("voice:use"))])
+@router.post("/agent/messages", dependencies=[Depends(require_permission("voice:use")), Depends(require_data_consent)])
 async def voice_transaction(
     request: AnalysisRequest,
     current_user_id: int = Depends(
         get_current_user_id
-    )
+    ),
+    background_tasks: BackgroundTasks = None,
 ):
 
     try:
@@ -198,6 +203,14 @@ async def voice_transaction(
                 "input_method": input_method_val
             }
         )
+        _keep_choice_source(current_user_id, result, request.voice_id, input_method_val)
+
+        # Tính một câu AI vào lượt hôm nay của quán: chỉ câu đã qua LLM và ra kết quả ("xác nhận" không có analysis)
+        if background_tasks is not None and isinstance(analysis_data, dict) and _is_answered(result):
+            notice = await asyncio.to_thread(count_one, current_user_id)
+            background_tasks.add_task(save_one, current_user_id)
+            if notice:
+                result["usage_notice"] = notice
 
         return result
 
@@ -233,9 +246,29 @@ from app.ai.mcp.client import (
     normalize_mcp_result
 )
 from app.schemas.agent_schema import AgentConfirmRequest
+from app.ai.core.party_choice import choice_key
 from app.services.agent_confirm_service import AgentConfirmService
 from app.services.data_lake_service import DataLakeService
 import copy
+
+
+def _keep_choice_source(user_id: int, result: Any, voice_id: Optional[int], input_method: str) -> None:
+    """Đang hỏi chọn người trùng tên: nhớ bản ghi âm để giao dịch sau khi chọn vẫn gắn đúng Voice_Record."""
+    draft = result.get("mcp_result") if isinstance(result, dict) else None
+    if isinstance(draft, dict) and draft.get("party_choice"):
+        SessionStoreService.update_confirmation(
+            choice_key(user_id), {"voice_id": voice_id or None, "input_method": input_method}
+        )
+
+
+def _is_answered(result: dict) -> bool:
+    """AI đã hiểu câu và ra kết quả. Hỏi chọn người trùng tên cũng là đã hiểu (chọn xong không gọi AI lại)."""
+    draft = result.get("mcp_result")
+    if not result.get("success"):
+        return False
+    if not isinstance(draft, dict) or draft.get("party_choice"):
+        return True
+    return draft.get("success") is not False and draft.get("status") not in ("error", "need_information")
 
 
 def _attach_error_message(result: Any) -> None:
@@ -303,6 +336,20 @@ async def form_draft(
     return result
 
 
+@router.post("/agent/party-choice", dependencies=[Depends(require_permission("voice:use"))])
+async def choose_party(
+    request: PartyChoiceRequest,
+    current_user_id: int = Depends(get_current_user_id),
+):
+    """
+    Chọn đúng khách / nhà cung cấp khi trùng tên (không gọi AI): cùng định dạng kết quả với /agent/messages.
+    """
+    result = await transaction_agent.resume_with_party(current_user_id, request.choice_id, request.party_id)
+    if result is None:
+        raise HTTPException(status_code=409, detail="Lượt chọn đã hết hạn. Bạn nói hoặc gõ lại câu vừa rồi giúp mình.")
+    return result
+
+
 @router.post("/agent/pending-action/confirmation", dependencies=[Depends(require_permission("voice:use"))])
 async def confirm_action(
     body: Optional[AgentConfirmRequest] = None,
@@ -345,8 +392,17 @@ async def confirm_action(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Bạn không có quyền '{required_permission}' để xác nhận thao tác '{intent}'"
         )
+    if intent in SUPPLIER_DEBT_INTENTS and not PermissionService.has_permission(current_user_id, "supplier:read"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Bạn chưa được chủ cửa hàng cho ghi nợ nhà cung cấp"
+        )
     # Giao dịch kèm thêm sản phẩm mới vào danh mục cần thêm quyền tạo sản phẩm
-    if (pending.get("payload") or {}).get("new_product") and not PermissionService.has_permission(current_user_id, "product:create"):
+    pending_payload_ref = pending.get("payload") or {}
+    has_new_product = bool(pending_payload_ref.get("new_product")) or any(
+        isinstance(it, dict) and it.get("new_product") for it in (pending_payload_ref.get("items") or [])
+    )
+    if has_new_product and not PermissionService.has_permission(current_user_id, "product:create"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Bạn không có quyền 'product:create' để thêm sản phẩm mới vào danh mục"
@@ -379,6 +435,10 @@ async def confirm_action(
             intent=intent,
             corrected=body.corrected_transaction,
             user_id=current_user_id
+        )
+        from app.services.bank_account_service import BankAccountService
+        await asyncio.to_thread(
+            BankAccountService.apply_transfer, db, current_user_id, intent, body.corrected_transaction.payment_method, payload
         )
 
     body_voice_id = getattr(body, "voice_id", None) if body else None

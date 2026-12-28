@@ -23,8 +23,8 @@ class CustomerService:
         name = clean_name(request.customer_name)
         if not name:
             raise HTTPException(status_code=400, detail="Tên khách hàng không được để trống")
-        # Không cho trùng tên hoặc số điện thoại với khách hàng đã có
-        ensure_unique_customer(db, user_id, name=name, phone=request.phone_number)
+        # Trùng tên chỉ được khi khác mô tả hoặc khác số điện thoại; không cho trùng số điện thoại
+        ensure_unique_customer(db, user_id, name=name, phone=request.phone_number, note=request.note)
 
         customer = Customer(
             user_id=user_id,
@@ -33,6 +33,7 @@ class CustomerService:
             email=request.email.strip() if request.email else None,
             address=request.address.strip() if request.address else None,
             customer_type=request.customer_type.strip() if request.customer_type else "REGULAR",
+            note=(request.note or "").strip() or None,
             created_at=datetime.now(),
             updated_at=datetime.now(),
         )
@@ -45,6 +46,7 @@ class CustomerService:
             "email": saved.email,
             "address": saved.address,
             "customer_type": saved.customer_type,
+            "note": saved.note,
             "created_at": saved.created_at,
             "updated_at": saved.updated_at,
         }
@@ -76,6 +78,7 @@ class CustomerService:
                     "email": c.email,
                     "address": c.address,
                     "customer_type": c.customer_type,
+                    "note": c.note,
                     "created_at": c.created_at,
                     "updated_at": c.updated_at,
                 }
@@ -111,6 +114,7 @@ class CustomerService:
             "email": customer.email,
             "address": customer.address,
             "customer_type": customer.customer_type,
+            "note": customer.note,
             "created_at": customer.created_at,
             "updated_at": customer.updated_at,
             "debt_summary": summary,
@@ -135,8 +139,10 @@ class CustomerService:
             raise HTTPException(status_code=400, detail="Tên khách hàng không được để trống")
         ensure_unique_customer(
             db, user_id,
-            name=new_name,
-            phone=request.phone_number if request.phone_number else None,
+            # So bằng giá trị SAU khi sửa: xoá mô tả cũng có thể làm hai người trùng tên không còn phân biệt được
+            name=new_name if new_name is not None else customer.customer_name,
+            phone=request.phone_number if request.phone_number is not None else customer.phone_number,
+            note=request.note if request.note is not None else customer.note,
             exclude_id=customer.customer_id,
         )
 
@@ -150,6 +156,8 @@ class CustomerService:
             customer.address = request.address.strip() if request.address else None
         if request.customer_type is not None:
             customer.customer_type = request.customer_type.strip() if request.customer_type else None
+        if request.note is not None:
+            customer.note = request.note.strip() or None
 
         saved = CustomerRepository.update(customer=customer, db=db)
         return {
@@ -160,6 +168,7 @@ class CustomerService:
             "email": saved.email,
             "address": saved.address,
             "customer_type": saved.customer_type,
+            "note": saved.note,
             "created_at": saved.created_at,
             "updated_at": saved.updated_at,
         }
@@ -247,6 +256,7 @@ class CustomerService:
                     "email": customer.email,
                     "address": customer.address,
                     "customer_type": customer.customer_type,
+                    "note": customer.note,
                 },
                 "supplier": None,
                 "original_amount": orig,
@@ -268,6 +278,7 @@ class CustomerService:
                 "email": customer.email,
                 "address": customer.address,
                 "customer_type": customer.customer_type,
+                "note": customer.note,
             },
             "debt_summary": summary,
             "debts": debt_items,

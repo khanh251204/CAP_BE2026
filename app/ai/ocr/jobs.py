@@ -7,6 +7,7 @@ Mỗi việc gắn user_id; user khác hỏi thì coi như không tồn tại.
 """
 import threading
 import time
+import contextvars
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, Optional
@@ -41,7 +42,8 @@ def submit(user_id: int, fn: Callable[[], Dict[str, Any]]) -> str:
             if job is not None:
                 job.update(done=True, result=result, error=error, finished_at=time.time())
 
-    _executor.submit(run)
+    # Mang theo người đang thao tác sang luồng nền, để phiên chờ xác nhận lưu đúng người
+    _executor.submit(contextvars.copy_context().run, run)
     return job_id
 
 

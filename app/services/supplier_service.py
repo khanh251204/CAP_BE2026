@@ -23,8 +23,10 @@ class SupplierService:
         name = clean_name(request.supplier_name)
         if not name:
             raise HTTPException(status_code=400, detail="Tên nhà cung cấp không được để trống")
-        # Không cho trùng tên, số điện thoại hoặc mã số thuế với nhà cung cấp đã có
-        ensure_unique_supplier(db, user_id, name=name, phone=request.phone_number, tax_code=request.tax_code)
+        # Trùng tên chỉ được khi khác mô tả hoặc khác số điện thoại; không cho trùng số điện thoại, mã số thuế
+        ensure_unique_supplier(
+            db, user_id, name=name, phone=request.phone_number, tax_code=request.tax_code, note=request.note
+        )
 
         supplier = Supplier(
             user_id=user_id,
@@ -143,9 +145,11 @@ class SupplierService:
             raise HTTPException(status_code=400, detail="Tên nhà cung cấp không được để trống")
         ensure_unique_supplier(
             db, user_id,
-            name=new_name,
-            phone=request.phone_number if request.phone_number else None,
-            tax_code=request.tax_code if request.tax_code else None,
+            # So bằng giá trị SAU khi sửa: xoá mô tả cũng có thể làm hai người trùng tên không còn phân biệt được
+            name=new_name if new_name is not None else supplier.supplier_name,
+            phone=request.phone_number if request.phone_number is not None else supplier.phone_number,
+            tax_code=request.tax_code if request.tax_code is not None else supplier.tax_code,
+            note=request.note if request.note is not None else supplier.note,
             exclude_id=supplier.supplier_id,
         )
 

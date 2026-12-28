@@ -24,6 +24,8 @@ class Customer(Base):
     email = Column(String(255), nullable=True)
     address = Column(String(255), nullable=True)
     customer_type = Column(Text, nullable=True)
+    # Mô tả ngắn để phân biệt khách trùng tên ("bán bún", "nhà số 12")
+    note = Column(String(255), nullable=True)
     created_at = Column(DateTime, nullable=False)
     updated_at = Column(DateTime, nullable=False)
 

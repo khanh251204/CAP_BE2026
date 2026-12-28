@@ -11,14 +11,19 @@ from app.models.product_model import Product
 class AmbiguousMatchError(ValueError):
     """Tên tìm kiếm khớp nhiều bản ghi: phải hỏi lại người dùng, không tự chọn bừa."""
 
-    def __init__(self, kind: str, query: str, candidates: List[str]):
+    def __init__(
+        self, kind: str, query: str, candidates: List[str],
+        party_kind: Optional[str] = None, options: Optional[List[dict]] = None,
+    ):
         self.kind = kind
+        # Khách / nhà cung cấp trùng tên: "customer" | "supplier" + danh sách để app cho người dùng chọn
+        self.party_kind = party_kind
+        self.options = options or []
         self.query = query
         self.candidates = candidates
         shown = ", ".join(f"'{c}'" for c in candidates[:5])
-        super().__init__(
-            f"Có nhiều {kind} khớp với '{query}': {shown}. Vui lòng nói rõ tên hơn."
-        )
+        hint = "Bạn muốn ghi cho ai?" if party_kind else "Vui lòng nói rõ tên hơn."
+        super().__init__(f"Có nhiều {kind} khớp với '{query}': {shown}. {hint}")
 
 
 MAX_FUZZY_CANDIDATES = 6
@@ -29,48 +34,12 @@ class InventoryLookupRepository:
         self.db = db
 
     def get_supplier_by_name(self, user_id: int, name: str) -> Optional[Supplier]:
-        if not name:
-            return None
-        clean_name = name.strip()
-        # Khớp chính xác theo cùng quy tắc chặn trùng (hoa/thường, khoảng trắng, vị trí dấu thanh...)
-        from app.services.duplicate_guard import find_duplicate_supplier
-        supplier, _ = find_duplicate_supplier(self.db, user_id, name=clean_name)
-        if not supplier:
-            supplier = (
-                self.db.query(Supplier)
-                .filter(
-                    Supplier.user_id == user_id,
-                    Supplier.supplier_name.ilike(f"%{clean_name}%"),
-                )
-                .first()
-            )
-        return supplier
+        """Tìm nhà cung cấp theo tên / tên kèm mô tả. Nhiều người khớp -> AmbiguousMatchError."""
+        from app.services.party_match_service import SUPPLIER, find_party
+        return find_party(self.db, user_id, SUPPLIER, name)
 
-    def get_supplier_by_name_strict(self, user_id: int, name: str) -> Optional[Supplier]:
-        """
-        Giống get_customer_by_name: khớp chính xác trước, rồi khớp gần đúng.
-        Gần đúng ra nhiều kết quả -> AmbiguousMatchError (get_supplier_by_name cũ lấy bản ghi đầu tiên).
-        """
-        if not name:
-            return None
-        clean_name = name.strip()
-        from app.services.duplicate_guard import find_duplicate_supplier
-        exact, _ = find_duplicate_supplier(self.db, user_id, name=clean_name)
-        if exact:
-            return exact
-
-        matches = (
-            self.db.query(Supplier)
-            .filter(
-                Supplier.user_id == user_id,
-                Supplier.supplier_name.ilike(f"%{clean_name}%"),
-            )
-            .limit(MAX_FUZZY_CANDIDATES)
-            .all()
-        )
-        if len(matches) > 1:
-            raise AmbiguousMatchError("nhà cung cấp", clean_name, [s.supplier_name for s in matches])
-        return matches[0] if matches else None
+    # Tên cũ: trước đây get_supplier_by_name lấy bản ghi đầu tiên nên phải có bản "strict" riêng
+    get_supplier_by_name_strict = get_supplier_by_name
 
     def create_supplier(
         self,
@@ -83,31 +52,9 @@ class InventoryLookupRepository:
         return get_or_create_supplier_by_name(self.db, user_id, supplier_name, note=note)
 
     def get_customer_by_name(self, user_id: int, name: str) -> Optional[Customer]:
-        """
-        Tìm khách hàng: khớp chính xác (không phân biệt hoa thường) trước,
-        sau đó khớp gần đúng. Nếu gần đúng ra nhiều kết quả -> AmbiguousMatchError.
-        """
-        if not name:
-            return None
-        clean_name = name.strip()
-        # Khớp chính xác theo cùng quy tắc chặn trùng (hoa/thường, khoảng trắng, vị trí dấu thanh...)
-        from app.services.duplicate_guard import find_duplicate_customer
-        exact, _ = find_duplicate_customer(self.db, user_id, name=clean_name)
-        if exact:
-            return exact
-
-        matches = (
-            self.db.query(Customer)
-            .filter(
-                Customer.user_id == user_id,
-                Customer.customer_name.ilike(f"%{clean_name}%"),
-            )
-            .limit(MAX_FUZZY_CANDIDATES)
-            .all()
-        )
-        if len(matches) > 1:
-            raise AmbiguousMatchError("khách hàng", clean_name, [c.customer_name for c in matches])
-        return matches[0] if matches else None
+        """Tìm khách hàng theo tên / tên kèm mô tả. Nhiều người khớp -> AmbiguousMatchError."""
+        from app.services.party_match_service import CUSTOMER, find_party
+        return find_party(self.db, user_id, CUSTOMER, name)
 
     def get_product_id_by_name(self, user_id: int, name: str) -> Optional[int]:
         """

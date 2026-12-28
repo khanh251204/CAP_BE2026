@@ -12,6 +12,7 @@ from functools import lru_cache
 from typing import Dict, FrozenSet, Iterable, List, Optional, Tuple
 
 from app.ai.prompts.common import COMMON_RULES
+from app.ai.prompts.tra_cuu import TRA_CUU_RULES
 
 # Thứ tự chuẩn 17 intent trong bảng prompt
 INTENT_ORDER: Tuple[str, ...] = (
@@ -29,9 +30,9 @@ INTENT_ORDER: Tuple[str, ...] = (
     "them_san_pham",
     "sua_san_pham",
     "xoa_san_pham",
-    "tim_san_pham",
-    "bao_cao",
+    "khai_dinh_muc",
     "chot_so",
+    "tra_cuu",
 )
 
 INTENT_TABLE_ROWS: Dict[str, str] = {
@@ -48,11 +49,18 @@ INTENT_TABLE_ROWS: Dict[str, str] = {
     "hang_hong": "| hang_hong | product, quantity, unit | Báo hàng hư hỏng/hết hạn |",
     "them_san_pham": "| them_san_pham | product | Thêm sản phẩm mới |",
     "sua_san_pham": "| sua_san_pham | product | Sửa sản phẩm |",
-    "xoa_san_pham": "| xoa_san_pham | product | Xóa sản phẩm |",
-    "tim_san_pham": "| tim_san_pham / xem_san_pham | product | Tìm kiếm/tra cứu sản phẩm |",
-    "bao_cao": "| bao_cao | (none) | Báo cáo doanh thu, sổ sách |",
+    "xoa_san_pham": "| xoa_san_pham | product | Xóa sản phẩm, ngừng kinh doanh / thôi bán hẳn, bỏ món khỏi danh mục |",
+    "khai_dinh_muc": "| khai_dinh_muc | product, materials | Khai công thức: một món làm từ nguyên liệu gì |",
     "chot_so": "| chot_so | (none) | Chốt sổ cuối ngày / tháng / quý / năm |",
+    "tra_cuu": "| tra_cuu | loai | MỌI CÂU HỎI / xem số liệu, không ghi gì vào sổ: lời lỗ, doanh thu, chi phí, công nợ, tồn kho, giá bán, hàng bán chạy... |",
 }
+
+# Tài khoản có tra_cuu: câu hỏi tồn đi qua tra_cuu, kiem_kho chỉ còn kiểm kê.
+# Tài khoản chỉ có kiem_kho (gói cũ) giữ dòng ở INTENT_TABLE_ROWS: kiem_kho vẫn trả lời câu hỏi tồn.
+_KIEM_KHO_ROW_WITH_TRA_CUU = (
+    "| kiem_kho | product, quantity | Kiểm kê: người dùng BÁO số lượng đếm thực tế (quantity = số đếm). "
+    "Câu HỎI còn bao nhiêu -> tra_cuu |"
+)
 
 # Quy tắc phân biệt theo từng nhóm intent:
 # (mode, required_intents, text)
@@ -124,10 +132,31 @@ DISAMBIGUATION_RULES: Tuple[Tuple[str, FrozenSet[str], str], ...] = (
         'báo số đếm thực tế ("kiểm kho coca còn 15 lon") -> quantity = số đếm thực tế.',
     ),
     (
+        "any",
+        frozenset({"tra_cuu"}),
+        '   - HỎI hay GHI (xét TRƯỚC): câu HỎI số liệu ("bao nhiêu", "nhiêu", "mấy", "ai", "món nào", "gì", "không / chưa" cuối câu, '
+        '"xem", "báo cáo", hoặc nói tắt "doanh thu hôm nay") -> `tra_cuu`. Câu kể việc vừa xảy ra, CÓ số tiền / số lượng cụ thể '
+        '-> intent nghiệp vụ. VD: "Chị Lan nợ bao nhiêu" -> `tra_cuu`, "Chị Lan nợ 500 nghìn" -> ghi nợ; '
+        '"Tháng này chi hết bao nhiêu" -> `tra_cuu`, "Chi 500k tiền điện" -> chi phí; '
+        '"Hôm nay nhập gì" -> `tra_cuu`, "Hôm nay nhập 5 thùng bia" -> mua hàng.',
+    ),
+    (
         "all",
-        frozenset({"tim_san_pham", "kiem_kho"}),
-        '   - `tim_san_pham` vs `kiem_kho`: hỏi CÓ BÁN / giá bán ("có bán X không", "X giá bao nhiêu") -> `tim_san_pham`; '
-        'hỏi CÒN bao nhiêu / còn hàng không -> `kiem_kho`.',
+        frozenset({"tra_cuu", "kiem_kho"}),
+        '   - `kiem_kho` vs `tra_cuu`: báo SỐ ĐẾM THỰC TẾ ("đếm coca còn 15 lon") -> `kiem_kho`; '
+        'không có số đếm hoặc là câu hỏi ("coca còn không", "kiểm kho tôm") -> `tra_cuu`, loai="ton_kho".',
+    ),
+    (
+        "all",
+        frozenset({"hang_hong", "xuat_kho"}),
+        '   - `hang_hong` vs `xuat_kho`: hàng bể, vỡ, hư, thiu, mốc, hết hạn, phải bỏ -> `hang_hong`; '
+        'lấy ra dùng nội bộ, làm mẫu, chuyển kho -> `xuat_kho`.',
+    ),
+    (
+        "any",
+        frozenset({"khai_dinh_muc"}),
+        '   - `khai_dinh_muc`: kể một MÓN làm từ những NGUYÊN LIỆU nào ("gồm", "cần", "dùng", "làm từ", "pha với", "công thức"), '
+        'không có mua bán, nhập xuất hay giá tiền. VD: "Một ly bạc xỉu gồm 15 gam cà phê và 40 ml sữa" -> `khai_dinh_muc`.',
     ),
     (
         "any",
@@ -137,20 +166,23 @@ DISAMBIGUATION_RULES: Tuple[Tuple[str, FrozenSet[str], str], ...] = (
     ),
     (
         "all",
-        frozenset({"chot_so", "bao_cao"}),
-        '   - `chot_so` vs `bao_cao`: có từ "chốt sổ", "khóa sổ", "chốt ca" -> `chot_so`; '
-        'chỉ xem số liệu ("doanh thu hôm nay", "báo cáo tháng này") -> `bao_cao`.',
+        frozenset({"chot_so", "tra_cuu"}),
+        '   - `chot_so` vs `tra_cuu`: có từ "chốt sổ", "khóa sổ", "chốt ca" -> `chot_so`; '
+        'chỉ xem số liệu ("doanh thu hôm nay", "báo cáo tháng này") -> `tra_cuu`.',
     ),
 )
+
+_KIEM_KHO_ONLY = frozenset({"kiem_kho"})
 
 # Nhóm intent theo loại entity sử dụng để lược bỏ phần entity/schema thừa
 PRODUCT_INTENTS = frozenset({
     "ban_hang", "mua_hang", "nhap_kho", "xuat_kho", "kiem_kho",
-    "hang_hong", "them_san_pham", "sua_san_pham", "xoa_san_pham", "tim_san_pham",
-    "khach_ghi_no",
+    "hang_hong", "them_san_pham", "sua_san_pham", "xoa_san_pham", "tra_cuu",
+    "khach_ghi_no", "khai_dinh_muc",
 })
 QUANTITY_INTENTS = frozenset({
     "ban_hang", "mua_hang", "nhap_kho", "xuat_kho", "kiem_kho", "hang_hong",
+    "khai_dinh_muc",
 })
 PRICE_INTENTS = frozenset({
     "ban_hang", "mua_hang", "khach_ghi_no", "thu_no_khach",
@@ -160,8 +192,8 @@ PRICE_INTENTS = frozenset({
 MONEY_ONLY_INTENTS = frozenset({
     "chi_phi", "khach_ghi_no", "thu_no_khach", "ghi_no_nha_cung_cap", "tra_no_nha_cung_cap",
 })
-CUSTOMER_INTENTS = frozenset({"ban_hang", "khach_ghi_no", "thu_no_khach"})
-SUPPLIER_INTENTS = frozenset({"mua_hang", "ghi_no_nha_cung_cap", "tra_no_nha_cung_cap"})
+CUSTOMER_INTENTS = frozenset({"ban_hang", "khach_ghi_no", "thu_no_khach", "tra_cuu"})
+SUPPLIER_INTENTS = frozenset({"mua_hang", "ghi_no_nha_cung_cap", "tra_no_nha_cung_cap", "tra_cuu"})
 PAYMENT_INTENTS = frozenset({
     "ban_hang", "mua_hang", "khach_ghi_no", "thu_no_khach",
     "ghi_no_nha_cung_cap", "tra_no_nha_cung_cap", "chi_phi",
@@ -170,7 +202,10 @@ MULTI_ITEM_INTENTS = frozenset({"ban_hang", "mua_hang"})
 
 
 def _build_intent_section(enabled: FrozenSet[str]) -> str:
-    rows = [INTENT_TABLE_ROWS[name] for name in INTENT_ORDER if name in enabled]
+    table_rows = INTENT_TABLE_ROWS
+    if "tra_cuu" in enabled:
+        table_rows = {**INTENT_TABLE_ROWS, "kiem_kho": _KIEM_KHO_ROW_WITH_TRA_CUU}
+    rows = [table_rows[name] for name in INTENT_ORDER if name in enabled]
     rows.append("| khac | (none) | Không thuộc các nghiệp vụ trên |")
     table = "\n".join([
         "## INTENTS & REQUIRED FIELDS",
@@ -181,6 +216,8 @@ def _build_intent_section(enabled: FrozenSet[str]) -> str:
 
     disamb: List[str] = []
     for mode, req, rule_text in DISAMBIGUATION_RULES:
+        if req == _KIEM_KHO_ONLY and "tra_cuu" in enabled:
+            continue  # câu hỏi tồn đã chuyển sang tra_cuu
         if mode == "all" and req.issubset(enabled):
             disamb.append(rule_text)
         elif mode == "any" and (req & enabled):
@@ -268,7 +305,20 @@ def _build_entity_section(enabled: FrozenSet[str], allow_multi_item: bool) -> st
             '   - `category`: Tên khoản chi ngắn gọn (bỏ "thanh toán/đóng/chi", VD: "tiền điện", "lương bảo vệ"). Nghiệp vụ khác -> null.'
         )
 
-    return "\n" + "\n\n".join(sections) + "\n"
+        idx += 1
+
+    if "khai_dinh_muc" in enabled:
+        sections.append(
+            f"{idx}. Định mức nguyên liệu (`khai_dinh_muc`):\n"
+            '   - `product` = tên món; `materials` = [{"product","quantity","unit"}] đúng như người dùng nói, không tự đổi đơn vị, '
+            "thiếu lượng / đơn vị -> null. KHÔNG dùng `items`.\n"
+            '   - `quantity` cấp ngoài = số món làm được từ lượng đó, chỉ khi lớn hơn 1 ("nấu 10 tô bún hết 2 kg bún" -> 10). KHÔNG tự chia.'
+        )
+
+    text = "\n" + "\n\n".join(sections) + "\n"
+    if "tra_cuu" in enabled:
+        text += TRA_CUU_RULES
+    return text
 
 
 def _build_output_section(enabled: FrozenSet[str], allow_multi_item: bool) -> str:
@@ -293,9 +343,17 @@ def _build_output_section(enabled: FrozenSet[str], allow_multi_item: bool) -> st
         fields.append('    "payment": "string|null"')
     if "chi_phi" in enabled:
         fields.append('    "category": "string|null"')
+    if "tra_cuu" in enabled:
+        fields.append('    "loai": "string|null (chỉ tra_cuu)"')
+        fields.append('    "thoi_gian": "string|null (chỉ tra_cuu)"')
     if allow_multi_item and (enabled & MULTI_ITEM_INTENTS):
         fields.append(
             '    "items": "null | [{\\"product\\":string,\\"quantity\\":number|null,\\"unit\\":string|null,\\"price\\":number|null,\\"total_price\\":number|null}]"'
+        )
+
+    if "khai_dinh_muc" in enabled:
+        fields.append(
+            '    "materials": "null | [{product,quantity,unit}] (chỉ khai_dinh_muc)"'
         )
 
     fields_block = ",\n".join(fields)

@@ -1,10 +1,12 @@
 import asyncio
 import importlib
 import inspect
+import logging
 from typing import Any, Optional
 
 from app.ai.core.router import IntentRouter
 from app.services.ai_feature_service import UserAIConfig, get_user_ai_config, locked_intent_message
+from app.services.ai_usage_service import check_blocked
 from app.ai.intents.missing_info import (
     clean_entities_for_intent,
     drop_unspoken_quantity,
@@ -13,6 +15,7 @@ from app.ai.intents.missing_info import (
     restore_negative_numbers,
 )
 from app.ai.core.multi_item import build_multi_item_draft, resolve_multi_intent
+from app.ai.core.party_choice import load_choice, resolve_party, show_party_note
 from app.services.session_store_service import SessionStoreService
 from app.services.sales_policy import (
     resolve_amount_paid,
@@ -20,6 +23,8 @@ from app.services.sales_policy import (
     resolve_payment,
     resolve_total_price,
 )
+
+logger = logging.getLogger(__name__)
 
 UNKNOWN_INTENT_MESSAGE = (
     "Mình chưa hiểu bạn muốn ghi nghiệp vụ gì. Bạn nói rõ hơn giúp mình, ví dụ: "
@@ -109,6 +114,18 @@ class Agent:
                 "message": "Tài khoản chưa được kích hoạt chức năng trợ lý AI. Vui lòng nâng cấp gói hoặc liên hệ quản trị viên.",
             }
 
+        # 1c. Gói hết hạn hoặc hết lượt câu AI hôm nay (cache RAM 30s)
+        blocked = await asyncio.to_thread(check_blocked, ai_config)
+        if blocked:
+            return {
+                "success": False,
+                "status": "feature_locked",
+                "code": blocked[0],
+                "user_id": user_id,
+                "intent": "khac",
+                "message": blocked[1],
+            }
+
         # 2. Normalization RAG (Kiến trúc mới nhất)
         knowledge = ""
         input_to_model = text
@@ -165,6 +182,29 @@ class Agent:
         return await self._handle_analysis(
             user_id, text, text, analysis, structured=True, ai_config=get_user_ai_config(user_id)
         )
+
+    async def resume_with_party(self, user_id: int, choice_id: str, party_id: int) -> Optional[dict]:
+        """
+        Người dùng vừa chọn đúng người trong danh sách trùng tên: chạy tiếp phần đã phân tích, không gọi LLM.
+        Trả về None nếu lượt chọn đã hết hạn.
+        """
+        saved = await asyncio.to_thread(load_choice, user_id, choice_id, party_id)
+        if not saved:
+            return None
+        entities = {**saved["entities"], f"{saved['kind']}_id": party_id}
+        result = await self.run_structured(user_id, saved["intent"], entities, saved.get("text") or "")
+        SessionStoreService.update_confirmation(
+            user_id, {"voice_id": saved.get("voice_id"), "input_method": saved.get("input_method") or "MANUAL"}
+        )
+        return result
+
+    async def _resolve_party(self, user_id: int, intent: str, entities: dict, text: str):
+        try:
+            return await asyncio.to_thread(resolve_party, user_id, intent, entities, text)
+        except Exception:
+            # Không tra được danh bạ: handler vẫn tự tìm và tự báo trùng tên, không ghi nhầm người
+            logger.warning("Không xác định trước được khách / nhà cung cấp", exc_info=True)
+            return entities, None, None
 
     async def _handle_analysis(
         self,
@@ -227,7 +267,12 @@ class Agent:
             # Tiền đã trả là của cả đơn ("bán 2 coca và 3 mì 80k, khách trả 50k")
             if not structured:
                 entities = resolve_amount_paid(intent, entities, input_to_model)
-            handler_result = await build_multi_item_draft(self.router, intent, user_id, entities, input_to_model)
+            entities, party_note, party_error = await self._resolve_party(user_id, intent, entities, input_to_model)
+            handler_result = party_error or show_party_note(
+                intent,
+                await build_multi_item_draft(self.router, intent, user_id, entities, input_to_model),
+                party_note,
+            )
             # Cùng dạng kết quả với handler một sản phẩm (bước 9) để app xử lý giống nhau
             if handler_result.get("status") == "waiting_confirmation":
                 SessionStoreService.save_confirmation(
@@ -324,12 +369,22 @@ class Agent:
                 "message": locked_intent_message(intent, cfg.plan_code),
             }
 
+        # 6d. Xác định đúng khách / nhà cung cấp (trùng tên thì hỏi). Câu còn thiếu thông tin khác
+        # thì để handler hỏi phần thiếu trước, tránh bắt người dùng chọn người rồi lại phải nói lại cả câu.
+        party_note, party_error = None, None
+        if not self._missing_info(intent, entities, {}):
+            entities, party_note, party_error = await self._resolve_party(user_id, intent, entities, text)
+
         # 7. Router điều phối sang Intent Handler
-        handler_result = await self.router.route(
-            intent=intent,
-            user_id=user_id,
-            entities=entities,
-            text=text
+        handler_result = party_error or show_party_note(
+            intent,
+            await self.router.route(
+                intent=intent,
+                user_id=user_id,
+                entities=entities,
+                text=text
+            ),
+            party_note,
         )
 
         # 8. Lưu pending confirmation nếu handler trả về waiting_confirmation
@@ -343,11 +398,12 @@ class Agent:
                 user_id=user_id
             )
 
-        # 9. Return
+        # 9. Return (tra_cuu: `display_intent` để app dùng lại thẻ báo cáo / tồn kho / sản phẩm đã có;
+        # intent thật vẫn ở analysis.intent và mcp_result.intent)
         return {
             "success": True,
             "user_id": user_id,
-            "intent": intent,
+            "intent": handler_result.get("display_intent") or intent,
             "analysis": analysis,
             "mcp_result": handler_result
         }

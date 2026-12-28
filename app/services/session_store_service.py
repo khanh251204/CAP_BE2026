@@ -7,6 +7,7 @@ from typing import Any, Optional, Union
 from app.configs.database import get_db_session
 from app.configs.settings import settings
 from app.models.user_pending_confirmation_model import UserPendingConfirmation
+from app.services import store_scope
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +46,12 @@ class SessionStoreService:
 
     @classmethod
     def _normalize_key(cls, session_key: Union[str, int]) -> str:
-        return str(session_key).strip()
+        """Hai nhân viên cùng một sổ có phiên riêng: người này không xác nhận nhầm giao dịch của người kia."""
+        key = str(session_key).strip()
+        scope = store_scope.current()
+        if scope and scope[0] != scope[1] and key.rsplit(":", 1)[-1] == str(scope[1]):
+            return f"{key}@{scope[0]}"
+        return key
 
     @classmethod
     def _extract_user_id(cls, session_key: Union[str, int], user_id: Optional[int] = None) -> Optional[int]:

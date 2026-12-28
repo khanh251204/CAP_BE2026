@@ -40,7 +40,8 @@ class SupplierRepository:
             query = query.filter(
                 or_(
                     Supplier.supplier_name.ilike(s),
-                    Supplier.phone_number.ilike(s)
+                    Supplier.phone_number.ilike(s),
+                    Supplier.note.ilike(s)
                 )
             )
 

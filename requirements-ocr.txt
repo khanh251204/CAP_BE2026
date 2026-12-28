@@ -1,4 +1,4 @@
-# Gói tùy chọn cho API OCR hóa đơn (/api/v1/ocr/receipts). Không cài thì các route khác vẫn chạy bình thường.
+# Chỉ cần khi chạy engine Vintern (OCR_ENGINE=vintern, nên có GPU). PP-OCRv6 mặc định dùng gói trong requirements.txt.
 #
 # Bước 1 - cài vào .venv:
 #   ./.venv/Scripts/python.exe -m pip install -r requirements-ocr.txt

@@ -14,12 +14,15 @@ Quy tắc được tạo sản phẩm mới:
 """
 import logging
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
 from app.models.product_model import Product
+from app.models.product_unit_model import ProductUnit
 from app.services.duplicate_guard import clean_name, find_duplicate_product, lock_user_scope
+from app.services.unit_conversion_service import UNIT_CONVERSION_KEY, parse_conversion
 
 logger = logging.getLogger(__name__)
 
@@ -122,11 +125,19 @@ def get_or_create_from_spec(
     # Chỉ luồng bán hàng mới lấy đơn giá trên dòng hàng làm giá bán (nhập hàng thì đó là giá vốn)
     item_price = _positive_price(unit_price) if spec.get("price_from_item") else None
     price = item_price or spec.get("unit_price")
+    # Người dùng đã trả lời "1 gói = 500 g": kho ghi theo g, gói thành đơn vị quy đổi
+    pack_unit = clean_name(unit) or spec.get("default_unit")
+    conversion = parse_conversion(spec.get(UNIT_CONVERSION_KEY), pack_unit)
+    pack_price = None
+    if conversion and price:
+        # Giá bán đang tính cho 1 gói -> giá 1 đơn vị kho; giữ đúng giá nguyên gói ở đơn vị quy đổi
+        pack_price = Decimal(str(price))
+        price = _positive_price((pack_price / conversion[1]).quantize(Decimal("0.01")))
     now = datetime.now()
     product = Product(
         user_id=user_id,
         product_name=name,
-        default_unit=clean_name(unit) or spec.get("default_unit") or "cái",
+        default_unit=conversion[0] if conversion else (pack_unit or "cái"),
         unit_price=str(price) if price else None,
         min_quantity=0,
         product_type=spec.get("product_type") or "RESALE",
@@ -136,6 +147,12 @@ def get_or_create_from_spec(
     )
     db.add(product)
     db.flush()
+    if conversion:
+        db.add(ProductUnit(
+            user_id=user_id, product_id=product.product_id, unit_name=pack_unit, factor=conversion[1],
+            unit_price=pack_price, is_active=True, created_at=now, updated_at=now,
+        ))
+        db.flush()
     return product, True
 
 

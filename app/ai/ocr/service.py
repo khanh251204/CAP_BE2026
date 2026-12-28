@@ -7,6 +7,8 @@ Bản nháp chưa tin cậy (dòng lệch, hàng chưa có trong danh mục) tr�
 app bắt buộc gửi lại items đã sửa, và backend kiểm lại từng dòng trước khi ghi.
 """
 import logging
+import re
+from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
@@ -15,7 +17,8 @@ from app.ai.ocr import preprocess
 from app.ai.ocr.diacritics import restore_diacritics
 from app.ai.ocr import engine
 from app.ai.ocr.receipt_parser import parse_receipt
-from app.ai.ocr.text_utils import extract_total
+from app.ai.ocr.text_utils import extract_total, numbers, strip_accents
+from app.models.product_model import Product
 from app.repositories.inventory.inventory_lookup_repo import AmbiguousMatchError, InventoryLookupRepository
 from app.services.new_product_service import FLOW_PURCHASE, NEW_PRODUCT_KEY, build_spec, default_product_type
 from app.services.sales_policy import get_user_business_type
@@ -26,17 +29,54 @@ logger = logging.getLogger(__name__)
 INTENT = "mua_hang"
 
 
+FUZZY_MIN = 0.85      # giống ít nhất 85% khi đã bỏ dấu và khoảng trắng
+FUZZY_MARGIN = 0.05   # và hơn hẳn món giống thứ hai
+
+
+def _name_key(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", strip_accents((name or "").lower()))
+
+
+def find_similar(names: List[str], catalog: List[Tuple[int, str]]) -> Tuple[Optional[int], bool]:
+    """
+    Món trong danh mục gần giống tên máy đọc -> (product_id, có nhiều món giống ngang nhau không).
+    Quy cách phải trùng: "Pepsi 320ml" không khớp "Pepsi 330ml".
+    """
+    keys = [(k, set(numbers(n))) for n in names for k in [_name_key(n)] if len(k) >= 4]
+    scored = []
+    for pid, title in catalog:
+        key, digits = _name_key(title), set(numbers(title))
+        score = max((SequenceMatcher(None, k, key, autojunk=False).ratio() for k, d in keys if d == digits), default=0)
+        if score >= FUZZY_MIN:
+            scored.append((score, pid))
+    scored.sort(reverse=True)
+    if len(scored) > 1 and scored[0][0] - scored[1][0] < FUZZY_MARGIN:
+        return None, True
+    return (scored[0][1], False) if scored else (None, False)
+
+
 def _match_products(db: Session, user_id: int, items: List[Dict[str, Any]]) -> None:
-    """Gắn product_id cho từng dòng theo danh mục CỦA user. Gắn match = matched | not_found | ambiguous."""
+    """
+    Gắn product_id cho từng dòng theo danh mục CỦA user. Gắn match = matched | not_found | ambiguous.
+    Khớp gần giống thì kèm fuzzy=True để người dùng xem lại; product_name là tên trong danh mục.
+    """
     repo = InventoryLookupRepository(db)
+    catalog = db.query(Product.product_id, Product.product_name).filter(
+        Product.user_id == user_id, Product.is_active.is_(True)).all()
+    titles = {pid: title for pid, title in catalog}
     for it in items:
         try:
             pid = repo.get_product_id_by_name(user_id=user_id, name=it["name"])
         except AmbiguousMatchError:
             it["match"], it["product_id"] = "ambiguous", None
             continue
+        many = False
+        if not pid:
+            pid, many = find_similar([it["name"], it.get("name_raw") or ""], catalog)
+            it["fuzzy"] = bool(pid)
         it["product_id"] = pid
-        it["match"] = "matched" if pid else "not_found"
+        it["product_name"] = titles.get(pid)
+        it["match"] = "matched" if pid else "ambiguous" if many else "not_found"
 
 
 def _draft_payload(parsed: Dict[str, Any], text: str, business_type: Optional[str] = None) -> Dict[str, Any]:
@@ -82,13 +122,16 @@ def process_image(user_id: int, image: Any, quality: Dict[str, Any], db: Session
     """Bước nặng (OCR + LLM + đối chiếu danh mục), chạy ở luồng nền."""
     ocr = engine.extract_text(image)
     from app.configs.settings import settings
-    fixed = restore_diacritics(ocr["text"], enabled=settings.OCR_RESTORE_DIACRITICS)
+    # PP-OCRv6 rơi cả chữ chứ không chỉ mất dấu: sửa tên luôn trong bước tách dòng hàng, đỡ một lần gọi LLM
+    fix_names = ocr.get("engine") == "ppocr"
+    restore = settings.OCR_RESTORE_DIACRITICS and not fix_names
+    fixed = restore_diacritics(ocr["text"], enabled=restore)
     text = fixed["text"]
     if not text.strip():
         return {"success": False, "status": "ocr_empty", "quality": quality,
                 "message": "Không đọc được chữ nào trên ảnh, bạn chụp lại rõ hơn nhé."}
 
-    parsed = parse_receipt(text, extract_total(text))
+    parsed = parse_receipt(text, extract_total(text), fix_names=fix_names)
     _match_products(db, user_id, parsed["items"])
 
     from app.ai.ocr.diacritics import RESTORE_MODEL
@@ -98,7 +141,7 @@ def process_image(user_id: int, image: Any, quality: Dict[str, Any], db: Session
         user_id,
         ocr.get("engine"),
         ocr.get("model"),
-        RESTORE_MODEL if settings.OCR_RESTORE_DIACRITICS else "off",
+        RESTORE_MODEL if restore else "off",
         PARSE_MODEL,
         len(parsed["items"]),
         ocr.get("latency_ms"),
@@ -114,6 +157,7 @@ def process_image(user_id: int, image: Any, quality: Dict[str, Any], db: Session
             "engine": ocr.get("engine"),
             "model": ocr.get("model"),
             "latency_ms": ocr["latency_ms"],
+            "confidence": ocr.get("confidence"),
             "diacritics_restored": fixed["changed"],
         },
         "receipt": parsed,
@@ -123,11 +167,13 @@ def process_image(user_id: int, image: Any, quality: Dict[str, Any], db: Session
     reliable = (
         parsed["parsed"] and items
         and not parsed["warnings"]
-        and all(i["match"] == "matched" for i in items)
+        and all(i["match"] == "matched" and not i.get("fuzzy") for i in items)
     )
     reasons = list(parsed["warnings"])
     if any(i["match"] != "matched" for i in items):
         reasons.append("unmatched_products")
+    if any(i.get("fuzzy") for i in items):
+        reasons.append("fuzzy_products")
     if not items:
         reasons.append("no_items")
 

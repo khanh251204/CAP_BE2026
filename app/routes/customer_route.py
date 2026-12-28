@@ -15,6 +15,7 @@ from app.schemas.customer_schema import (
     PaginatedCustomerListResponse,
 )
 from app.controllers.debt_controller import DebtController
+from app.services.bank_account_service import BankAccountService
 from app.schemas.debt_schema import (
     FIFODebtPaymentRequest,
     CustomerFIFOPaymentResponse,
@@ -178,7 +179,7 @@ def pay_customer_debt_fifo(
 ):
     return DebtService.pay_customer_debts_fifo(
         customer_id=customer_id,
-        account_id=request.account_id,
+        account_id=BankAccountService.payment_account_id(db, user_id, request.account_id, request.payment_method),
         amount=request.amount,
         payment_date=request.payment_date,
         note=request.note,

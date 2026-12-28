@@ -11,6 +11,8 @@ from app.ai.ocr.service import check_image, process_image
 from app.configs.database import SessionLocal
 from app.configs.jwt import get_current_user_id, require_permission
 from app.configs.settings import settings
+from app.services.ai_usage_service import count_one, require_ai_quota, save_one
+from app.services.data_consent_service import require_data_consent
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -22,10 +24,17 @@ OCR_PERMISSIONS = [Depends(require_permission("voice:use")), Depends(require_per
 def _run_job(user_id: int, image, quality) -> dict:
     # Luồng nền không dùng session của request (đã đóng khi request trả về)
     with SessionLocal() as db:
-        return process_image(user_id, image, quality, db)
+        result = process_image(user_id, image, quality, db)
+    # Đọc ra phiếu thì tính một câu AI vào lượt hôm nay của quán
+    if result.get("receipt"):
+        notice = count_one(user_id)
+        save_one(user_id)
+        if notice:
+            result["usage_notice"] = notice
+    return result
 
 
-@router.post("/ocr/receipts", tags=["OCR"], dependencies=OCR_PERMISSIONS)
+@router.post("/ocr/receipts", tags=["OCR"], dependencies=[*OCR_PERMISSIONS, Depends(require_data_consent), Depends(require_ai_quota)])
 async def scan_receipt_image(
     image: UploadFile = File(..., description="Ảnh hóa đơn nhập hàng (jpg/png/webp)"),
     allow_low_quality: bool = Form(False, description="Vẫn OCR dù ảnh không qua cổng chất lượng"),

@@ -3,6 +3,7 @@ from app.ai.prompts.common import COMMON_RULES
 from app.ai.prompts.intent import INTENT_RULES
 from app.ai.prompts.entity import ENTITY_RULES
 from app.ai.prompts.output import OUTPUT_FORMAT_AND_EXAMPLES
+from app.ai.prompts.tra_cuu import TRA_CUU_RULES
 
 
 MULTI_TURN_RULES = """
@@ -15,6 +16,7 @@ SYSTEM_PROMPT = f"""You are an AI for Vietnamese transaction logging. Parse Spee
 {COMMON_RULES}
 {INTENT_RULES}
 {ENTITY_RULES}
+{TRA_CUU_RULES}
 {MULTI_TURN_RULES}
 {OUTPUT_FORMAT_AND_EXAMPLES}
 """.strip()

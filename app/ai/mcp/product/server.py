@@ -16,6 +16,7 @@ server.tool()(ProductTools.get_products_with_stock)
 server.tool()(ProductTools.create_product)
 server.tool()(ProductTools.update_product)
 server.tool()(ProductTools.delete_product)
+server.tool()(ProductTools.prepare_bom_draft)
 
 
 if __name__ == "__main__":

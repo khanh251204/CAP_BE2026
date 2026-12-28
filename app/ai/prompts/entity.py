@@ -59,4 +59,7 @@ ENTITY_RULES = """
    - `category`: Tên khoản chi ngắn gọn như người dùng nói (String hoặc null), bỏ các từ "thanh toán", "đóng", "chi".
      VD: "Thanh toán tiền điện 1 triệu" -> category="tiền điện"; "Đóng tiền internet 300k" -> category="tiền internet";
      "Trả lương bảo vệ 4 triệu" -> category="lương bảo vệ". Nghiệp vụ khác -> null.
+
+5. khai_dinh_muc: `product` = tên món, nguyên liệu để trong `materials` (không dùng `items`), giữ đơn vị người dùng nói, thiếu -> null.
+   `quantity` ngoài = số món làm được nếu lớn hơn 1 ("nấu 10 tô bún hết 2 kg bún" -> 10), không tự chia.
 """

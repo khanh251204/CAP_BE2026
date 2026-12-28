@@ -147,6 +147,7 @@ class TransactionController:
         limit: int = 10,
         intent_type: str | None = None,
         intent: str | None = None,
+        hidden_intents: list | None = None,
     ):
         return TransactionService.get_transactions(
             db=db,
@@ -155,6 +156,7 @@ class TransactionController:
             limit=limit,
             intent_type=intent_type,
             intent_name=intent,
+            hidden_intents=hidden_intents,
         )
 
     @staticmethod

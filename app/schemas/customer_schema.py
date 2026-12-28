@@ -10,6 +10,7 @@ class CustomerCreateRequest(BaseModel):
     email: Optional[str] = Field(None, max_length=255, description="Email")
     address: Optional[str] = Field(None, max_length=255, description="Địa chỉ")
     customer_type: Optional[str] = Field(None, description="Loại khách hàng (ví dụ: REGULAR, VIP)")
+    note: Optional[str] = Field(None, max_length=255, description="Mô tả để phân biệt khách trùng tên")
 
 
 class CustomerUpdateRequest(BaseModel):
@@ -18,6 +19,7 @@ class CustomerUpdateRequest(BaseModel):
     email: Optional[str] = Field(None, max_length=255, description="Email")
     address: Optional[str] = Field(None, max_length=255, description="Địa chỉ")
     customer_type: Optional[str] = Field(None, description="Loại khách hàng")
+    note: Optional[str] = Field(None, max_length=255, description="Mô tả để phân biệt khách trùng tên (gửi chuỗi rỗng để xoá)")
 
 
 class CustomerResponse(BaseModel):
@@ -28,6 +30,7 @@ class CustomerResponse(BaseModel):
     email: Optional[str] = None
     address: Optional[str] = None
     customer_type: Optional[str] = None
+    note: Optional[str] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
@@ -48,6 +51,7 @@ class CustomerDetailResponse(BaseModel):
     email: Optional[str] = None
     address: Optional[str] = None
     customer_type: Optional[str] = None
+    note: Optional[str] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
     debt_summary: CustomerDebtSummary

@@ -1,6 +1,7 @@
 """Xử lý văn bản OCR thuần Python (không phụ thuộc cv2 / torch)."""
 import re
 import unicodedata
+from difflib import SequenceMatcher
 from typing import List, Optional
 
 
@@ -49,4 +50,31 @@ def extract_total(text: str) -> Optional[int]:
             digits = re.sub(r"\D", "", found[-1])
             if digits:
                 return int(digits)
-    return None
+    return _total_by_similar_label(s)
+
+
+# Nhãn bị rơi chữ ("tng cng", "tong tin can thanh toan") hoặc số nằm ở dòng dưới. Xếp theo độ ưu tiên.
+_TOTAL_LABELS = ("tong tien can thanh toan", "tong thanh toan", "tong cong", "tien thanh toan", "tong tien")
+_LABEL_SIMILARITY = 0.85
+
+
+def _total_by_similar_label(s: str) -> Optional[int]:
+    lines = [line.strip() for line in s.splitlines() if line.strip()]
+    best = None
+    for i, line in enumerate(lines):
+        m = re.fullmatch(r"([^\d]+?)[\s:.]*(\d[\d.,]*)?\s*(?:d|dong|vnd|₫)?", line)
+        if not m:
+            continue
+        label = re.sub(r"[^a-z ]", "", m.group(1)).strip()
+        score, rank = max((SequenceMatcher(None, label, known).ratio(), -k) for k, known in enumerate(_TOTAL_LABELS))
+        if score < _LABEL_SIMILARITY:
+            continue
+        number = m.group(2)
+        if not number and i + 1 < len(lines):
+            below = re.fullmatch(r"(\d[\d.,]*)\s*(?:d|dong|vnd|₫)?", lines[i + 1])
+            number = below.group(1) if below else None
+        digits = re.sub(r"\D", "", number or "")
+        # Bằng độ ưu tiên thì lấy dòng dưới cùng của phiếu
+        if digits and (best is None or rank >= best[0]):
+            best = (rank, int(digits))
+    return best[1] if best else None

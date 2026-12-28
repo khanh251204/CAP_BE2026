@@ -68,6 +68,7 @@ class DebtQueryMixin:
                     "email": debt.customer.email,
                     "address": debt.customer.address,
                     "customer_type": debt.customer.customer_type,
+                    "note": debt.customer.note,
                 }
 
             supp_info = None
@@ -163,6 +164,7 @@ class DebtQueryMixin:
                 "email": debt.customer.email,
                 "address": debt.customer.address,
                 "customer_type": debt.customer.customer_type,
+                "note": debt.customer.note,
             }
 
         supp_info = None

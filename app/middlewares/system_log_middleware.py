@@ -30,8 +30,18 @@ def get_current_request_id() -> Optional[str]:
 SENSITIVE_KEYS = {
     "password", "pass", "pwd", "token", "access_token", "refresh_token",
     "authorization", "secret", "cookie", "set-cookie", "credit_card",
-    "audio", "file", "audio_base64", "content", "apikey"
+    "audio", "file", "audio_base64", "content", "apikey",
+    "account_number", "account_holder",
 }
+
+# Mã OTP được gửi lên trong trường "code" / "otp". Không thêm "code" vào SENSITIVE_KEYS vì sẽ che
+# luôn status_code, reason_code, tax_code và mã lỗi dạng chữ (vd: STT_FAILED) cần cho việc tra log.
+OTP_KEYS = {"code", "otp", "otp_code"}
+_OTP_VALUE = re.compile(r"\s*\d(?:[\s-]*\d){3,7}\s*")
+
+
+def _is_otp(key: str, val: Any) -> bool:
+    return key in OTP_KEYS and isinstance(val, (str, int)) and bool(_OTP_VALUE.fullmatch(str(val)))
 
 
 def mask_sensitive_data(data: Any, max_depth: int = 5) -> Any:
@@ -45,7 +55,7 @@ def mask_sensitive_data(data: Any, max_depth: int = 5) -> Any:
         masked_dict = {}
         for key, val in data.items():
             lower_key = str(key).lower().strip()
-            if any(sens in lower_key for sens in SENSITIVE_KEYS):
+            if any(sens in lower_key for sens in SENSITIVE_KEYS) or _is_otp(lower_key, val):
                 masked_dict[key] = "***MASKED***"
             else:
                 masked_dict[key] = mask_sensitive_data(val, max_depth - 1)

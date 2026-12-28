@@ -4,6 +4,12 @@ from typing import Optional
 
 from app.configs.database import get_db
 from app.configs.jwt import get_current_user_id, require_permission
+from app.configs.permissions import INTENT_PERMISSIONS
+from app.configs.store_roles import hidden_intents
+from app.models.intent_model import Intent
+from app.models.transaction_model import Transaction
+from app.services import store_scope
+from app.services.permission_service import PermissionService
 from app.controllers.transaction_controller import TransactionController
 from app.schemas.transaction_schema import (
     TransactionCreateRequest,
@@ -21,6 +27,32 @@ transaction_router = APIRouter(tags=["Transactions"])
 ALLOWED_TRANSACTION_QUERY_PARAMS = {"page", "limit", "intent_type", "intent"}
 VALID_INTENT_TYPES = {e.value for e in IntentTypeEnum}
 VALID_INTENT_NAMES = {e.value for e in IntentNameEnum}
+
+
+def _hidden(user_id: int) -> list:
+    return hidden_intents(PermissionService.get_user_access(store_scope.actor_of(user_id)))
+
+
+def _check_can_record(db: Session, user_id: int, request: TransactionCreateRequest) -> None:
+    """Quyền transaction:create chỉ là bán hàng: nhân viên ghi loại khác qua đường này cần đúng quyền của loại đó."""
+    actor = store_scope.actor_of(user_id)
+    if actor == user_id:
+        return
+    name = request.intent
+    if request.intent_id is not None:
+        name = db.query(Intent.intent_name).filter(Intent.intent_id == request.intent_id).scalar()
+    code = INTENT_PERMISSIONS.get(str(name or "").strip().lower())
+    if not code or not PermissionService.has_permission(actor, code):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Bạn chưa được chủ cửa hàng cho ghi loại giao dịch này.")
+
+
+def _check_visible(db: Session, user_id: int, transaction_id: int) -> None:
+    hidden = _hidden(user_id)
+    if hidden and (
+        db.query(Transaction.transaction_id).join(Intent, Intent.intent_id == Transaction.intent_id)
+        .filter(Transaction.transaction_id == transaction_id, Transaction.user_id == user_id, Intent.intent_name.in_(hidden)).first()
+    ):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Không tìm thấy giao dịch với id {transaction_id}")
 
 
 def parse_and_validate_transaction_query(
@@ -156,6 +188,7 @@ def get_transactions(
         limit=params["limit"],
         intent_type=params["intent_type"],
         intent=params["intent"],
+        hidden_intents=_hidden(params["user_id"]),
     )
 
 
@@ -173,6 +206,7 @@ def get_transaction_by_id(
     """
     Lấy chi tiết một giao dịch cụ thể theo ID đối chiếu theo đúng model trong docs/erd.md.
     """
+    _check_visible(db, user_id, transaction_id)
     result = TransactionController.get_transaction_by_id(
         db=db,
         user_id=user_id,
@@ -213,6 +247,7 @@ def save_transaction(
     2. Quick / Flat Mode (tương thích FE voice / NLP parsing):
        Gửi text, intent, product, price, quantity, unit, customer, supplier...
     """
+    _check_can_record(db, user_id, request)
     try:
         saved_transaction = TransactionController.create_transaction(
             db=db,
@@ -298,6 +333,7 @@ def delete_transaction(
     - Chặn xóa nếu giao dịch thuộc kỳ chốt sổ đã đóng (trả về 409).
     - Hoàn lại toàn bộ biến động kho (Inventory_Transaction), công nợ (Debt, DebtPayment) và số dư tài khoản.
     """
+    _check_visible(db, user_id, transaction_id)
     return TransactionController.delete_transaction(
         db=db,
         user_id=user_id,
@@ -325,6 +361,7 @@ def update_transaction(
       Account.balance, Debt/Debt_Payment trong cùng một DB transaction.
     - Lỗi nghiệp vụ (thiếu tồn kho, vượt số nợ, sai khóa ngoại...) -> 422.
     """
+    _check_visible(db, user_id, transaction_id)
     try:
         updated = TransactionController.update_transaction(
             db=db,

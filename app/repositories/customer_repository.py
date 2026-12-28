@@ -40,7 +40,8 @@ class CustomerRepository:
             query = query.filter(
                 or_(
                     Customer.customer_name.ilike(s),
-                    Customer.phone_number.ilike(s)
+                    Customer.phone_number.ilike(s),
+                    Customer.note.ilike(s)
                 )
             )
 

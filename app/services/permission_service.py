@@ -6,6 +6,7 @@ Quyền luôn được đọc từ DB (role hiện tại của user), không tin
 Kết quả được cache ngắn (TTL) theo user để không tốn query mỗi request; RBACService
 xóa cache ngay khi đổi quyền trong cùng tiến trình.
 """
+import json
 import logging
 import threading
 import time
@@ -13,6 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, FrozenSet, Optional, Tuple
 
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
 from app.configs.permissions import (
@@ -21,6 +23,8 @@ from app.configs.permissions import (
     PERMISSIONS,
     RENAMED_PERMISSIONS,
 )
+from app.configs.store_roles import OWN_STORE_PERMISSIONS, codes_of
+from app.services import store_scope
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +32,7 @@ CACHE_TTL_SECONDS = 30
 
 SYSTEM_ROLE_DESCRIPTIONS = {
     "ADMIN": "Quản trị viên toàn hệ thống, toàn quyền cấu hình và quản lý",
+    "ADMIN_STAFF": "Nhân viên quản trị (chỉ xem, tra cứu theo từng người dùng: hồ sơ, sản phẩm, giao dịch, nhật ký voice)",
     "OWNER": "Chủ cửa hàng / Quản lý kinh doanh (quản lý sản phẩm, đơn hàng, công nợ, báo cáo, chốt sổ)",
     "STAFF": "Nhân viên bán hàng / Thu ngân (bán hàng, xem tồn kho, xem khách hàng)",
 }
@@ -40,10 +45,17 @@ class UserAccess:
     role_name: str
     permissions: FrozenSet[str]
     is_locked: bool = False
+    # Chủ cửa hàng mà người này đang làm nhân viên; None = làm trên sổ của chính mình
+    owner_id: Optional[int] = None
 
     @property
     def is_admin(self) -> bool:
         return self.role_name == "ADMIN"
+
+    @property
+    def data_user_id(self) -> int:
+        """Sổ của ai."""
+        return self.owner_id or self.user_id
 
     def has(self, code: str) -> bool:
         return self.is_admin or code in self.permissions
@@ -85,6 +97,10 @@ class PermissionService:
             # Admin khóa tài khoản -> chặn ngay cả khi access token cũ chưa hết hạn
             is_locked = bool(user.lock_until and user.lock_until > datetime.utcnow())
 
+            member = cls._membership(db, user_id)
+            if member:
+                return cls._staff_access(db, user_id, member, is_locked)
+
             role = user.role_rel
             if role is None:
                 # Tài khoản cũ chưa gán role -> áp quyền của role mặc định
@@ -92,7 +108,7 @@ class PermissionService:
                 if role is None:
                     return UserAccess(
                         user_id, True, FALLBACK_ROLE,
-                        frozenset(DEFAULT_ROLE_PERMISSIONS.get(FALLBACK_ROLE, [])),
+                        frozenset(DEFAULT_ROLE_PERMISSIONS.get(FALLBACK_ROLE, [])) | OWN_STORE_PERMISSIONS,
                         is_locked,
                     )
 
@@ -100,16 +116,38 @@ class PermissionService:
                 user_id,
                 True,
                 str(role.role_name or "").strip().upper(),
-                frozenset(p.code for p in role.permissions),
+                frozenset(p.code for p in role.permissions) | OWN_STORE_PERMISSIONS,
                 is_locked,
             )
         finally:
             if own_session:
                 db.close()
 
+    @staticmethod
+    def _membership(db: Session, user_id: int):
+        from app.models.store_member_model import StoreMember
+        try:
+            return db.query(StoreMember).filter_by(user_id=user_id, status="ACTIVE").first()
+        except (OperationalError, ProgrammingError) as e:   # DB chưa tạo bảng: ai cũng là chủ sổ của mình như trước
+            db.rollback()
+            logger.warning("[Store] Chưa đọc được bảng Store_Member: %s", type(e).__name__)
+            return None
+
+    @staticmethod
+    def _staff_access(db: Session, user_id: int, member, is_locked: bool) -> UserAccess:
+        from app.models.role_permission_model import Role
+        role = db.query(Role).filter(Role.role_name == "STAFF").first()
+        base = {p.code for p in role.permissions} if role else set(DEFAULT_ROLE_PERMISSIONS["STAFF"])
+        return UserAccess(
+            user_id, True, "STAFF",
+            frozenset(base) | codes_of(json.loads(member.granted_groups or "[]")),
+            is_locked, member.owner_user_id,
+        )
+
     @classmethod
     def has_permission(cls, user_id: int, code: str) -> bool:
-        return cls.get_user_access(user_id).has(code)
+        """user_id là chủ sổ của request thì kiểm quyền của đúng người đang bấm, không phải quyền của chủ."""
+        return cls.get_user_access(store_scope.actor_of(user_id)).has(code)
 
     @classmethod
     def clear_cache(cls, user_id: Optional[int] = None) -> None:

@@ -9,6 +9,13 @@ class AnalysisRequest(BaseModel):
     input_method: Optional[str] = Field(None, description="Phương thức nhập: VOICE hoặc MANUAL")
 
 
+class PartyChoiceRequest(BaseModel):
+    """Người dùng chọn đúng khách / nhà cung cấp khi có nhiều người trùng tên."""
+
+    choice_id: str = Field(..., max_length=64, description="party_choice.choice_id backend vừa trả")
+    party_id: int = Field(..., description="id của người được chọn trong party_choice.options")
+
+
 class FormDraftRequest(BaseModel):
     """Nhập bằng biểu mẫu: app gửi sẵn nghiệp vụ + trường đã chọn (không qua LLM)."""
 

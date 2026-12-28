@@ -13,13 +13,14 @@ class AdminAIPlanUpsertRequest(BaseModel):
     )
     allow_multi_item: bool = Field(True, description="Cho phép tách nhiều sản phẩm trong 1 câu nói")
     allow_ocr: bool = Field(True, description="Cho phép quét hóa đơn nhập hàng (OCR)")
+    daily_limit: Optional[int] = Field(None, ge=1, description="Số câu AI mỗi ngày; null = không giới hạn. Không gửi = giữ mức đang có")
 
 
 class AdminUserAIFeatureUpdateRequest(BaseModel):
     plan_code: Optional[str] = Field(
         None,
         max_length=64,
-        description="Mã gói muốn gán (VD: 'basic_50k', 'standard', 'pro', 'locked'). Để trống nếu tùy chỉnh riêng từng intent.",
+        description="Mã gói muốn gán (VD: 'standard', 'pro', 'locked'). Để trống nếu tùy chỉnh riêng từng intent.",
     )
     allowed_intents: Optional[List[str]] = Field(
         None,
@@ -32,6 +33,9 @@ class AdminUserAIFeatureUpdateRequest(BaseModel):
     allow_ocr: Optional[bool] = Field(
         None,
         description="Ghi đè quyền quét hóa đơn OCR.",
+    )
+    duration_days: Optional[int] = Field(
+        None, ge=0, le=3650, description="Hạn dùng tính từ hôm nay; 0 = không có hạn. Không gửi: gói mới 30 ngày, còn lại giữ hạn đang có"
     )
     note: Optional[str] = Field(None, max_length=255, description="Ghi chú của admin (VD: 'Đã thanh toán gói 50k')")
 
