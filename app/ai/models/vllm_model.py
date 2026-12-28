@@ -2,6 +2,7 @@ import os
 import time
 import threading
 import requests
+from urllib3.exceptions import NewConnectionError
 from typing import Dict, Any, Optional
 from app.ai.models.base import ModelProvider
 
@@ -31,6 +32,12 @@ COMPACT_SYSTEM_PROMPT = (
 _local = threading.local()
 
 
+def _cannot_connect(error: Exception) -> bool:
+    """Không mở được kết nối tới server (khác với kết nối cũ bị đóng giữa chừng)."""
+    reason = getattr(error.args[0] if error.args else None, "reason", None)
+    return isinstance(reason, NewConnectionError)
+
+
 def _post(url: str, **kwargs) -> requests.Response:
     """
     POST dùng lại kết nối (mỗi luồng một Session) để không bắt tay TCP/TLS lại ở mỗi câu.
@@ -43,7 +50,9 @@ def _post(url: str, **kwargs) -> requests.Response:
         return session.post(url, **kwargs)
     except requests.exceptions.ConnectTimeout:
         raise
-    except requests.exceptions.ConnectionError:
+    except requests.exceptions.ConnectionError as error:
+        if _cannot_connect(error):  # GPU tắt / đường hầm đứt: thử lại chỉ bắt người dùng chờ gấp đôi
+            raise
         return session.post(url, **kwargs)
 
 
@@ -79,6 +88,11 @@ class VLLMModel(ModelProvider):
             except ValueError:
                 timeout = 60.0
         self.timeout = timeout
+        # Riêng bước mở kết nối chỉ chờ ngắn: GPU tắt thì chuyển sang model dự phòng ngay.
+        try:
+            self.connect_timeout = float(os.getenv("VLLM_CONNECT_TIMEOUT", "1"))
+        except ValueError:
+            self.connect_timeout = 1.0
         self.max_tokens = int(os.getenv("VLLM_MAX_TOKENS", "352"))
 
     def predict(
@@ -134,7 +148,7 @@ class VLLMModel(ModelProvider):
                 f"{self.base_url}/chat/completions",
                 headers=headers,
                 json=payload,
-                timeout=self.timeout,
+                timeout=(self.connect_timeout, self.timeout),
             )
             latency_ms = (time.perf_counter() - start_time) * 1000.0
 

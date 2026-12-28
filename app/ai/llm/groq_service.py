@@ -58,6 +58,9 @@ def _build_provider(model_key: str):
     return key, get_model_provider(provider_name="groq", model_name=key)
 
 
+MAX_FALLBACK_COOLDOWN_SECONDS = 600.0
+
+
 class GroqService:
     """
     Service xử lý:
@@ -75,6 +78,7 @@ class GroqService:
         # Đổi sang GPT-OSS 120B: ACTIVE_AI_MODEL=groq_120b (hoặc điền thẳng tên model Groq).
         # Model chính lỗi (vd GPU thuê bị tắt / đường hầm đứt) thì tự gọi AI_FALLBACK_MODEL cho câu đó,
         # rồi tạm bỏ qua model chính AI_FALLBACK_COOLDOWN_SECONDS giây (mặc định 120) trước khi thử lại.
+        # Lỗi liên tiếp thì thời gian bỏ qua tăng gấp đôi mỗi lần, tối đa MAX_FALLBACK_COOLDOWN_SECONDS.
         # Quản trị đổi model chính / dự phòng bằng .env rồi khởi động lại BE.
         self.active_ai_model = (os.getenv("ACTIVE_AI_MODEL") or "qwen").strip()
         self.analysis_model, self.provider = _build_provider(self.active_ai_model)
@@ -89,6 +93,7 @@ class GroqService:
         except ValueError:
             self.fallback_cooldown = 120.0
         self._primary_down_until = 0.0
+        self._primary_fail_streak = 0
         self._state_lock = threading.Lock()
 
     # ============================================================
@@ -148,16 +153,16 @@ class GroqService:
                 elif self._primary_down_until:
                     with self._state_lock:
                         self._primary_down_until = 0.0
+                        self._primary_fail_streak = 0
                     logger.info("[AI] Model chính %s đã hoạt động lại", model_name)
                 return parsed
             except Exception as error:
                 last_error = error
                 if is_primary and fallback is not None:
-                    with self._state_lock:
-                        self._primary_down_until = time.monotonic() + self.fallback_cooldown
+                    cooldown = self._pause_primary()
                     logger.warning(
                         "[AI] Model chính %s lỗi (%s) -> dùng dự phòng %s, tạm bỏ qua model chính %.0fs",
-                        model_name, error, self.fallback_model, self.fallback_cooldown,
+                        model_name, error, self.fallback_model, cooldown,
                     )
                     log_event(
                         level="WARNING",
@@ -176,6 +181,17 @@ class GroqService:
                 )
                 raise
         raise last_error
+
+    def _pause_primary(self) -> float:
+        """Tạm bỏ qua model chính, trả về số giây. Nhiều câu lỗi cùng lúc chỉ tính một lần."""
+        with self._state_lock:
+            now = time.monotonic()
+            if now >= self._primary_down_until:
+                longest = max(self.fallback_cooldown, MAX_FALLBACK_COOLDOWN_SECONDS)
+                seconds = min(self.fallback_cooldown * 2 ** min(self._primary_fail_streak, 10), longest)
+                self._primary_fail_streak += 1
+                self._primary_down_until = now + seconds
+            return self._primary_down_until - now
 
     def _predict_once(self, model_name: str, provider, text: str, knowledge: str, system_prompt: str | None) -> dict:
         """Gọi 1 model, gắn metadata + token. Lỗi thì raise để analyze_transaction chuyển dự phòng."""
