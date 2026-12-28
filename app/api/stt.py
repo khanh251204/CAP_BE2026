@@ -29,7 +29,7 @@ from app.services.ai_usage_service import check_blocked
 from app.services.gemini_service import gemini_service
 from app.services.local_whisper_service import local_whisper_service
 from app.services.system_log_service import log_event
-from app.services.websocket_manager import authenticate_websocket
+from app.services.websocket_manager import authenticate_websocket_user
 
 logger = logging.getLogger(__name__)
 
@@ -412,23 +412,11 @@ async def live_transcription_ws(
     - Server tự chạy WebRTC VAD + decode định kỳ mỗi `partial_interval_ms` để trả `PARTIAL`.
     - Khi im lặng quá `vad_silence_ms` (hoặc nhận `{"action": "stop"}`), server chốt `FINAL` và reset buffer.
     """
-    auth_token = token or access_token
-    if not auth_token:
-        auth_header = websocket.headers.get("authorization")
-        if auth_header and auth_header.startswith("Bearer "):
-            auth_token = auth_header[7:]
-
-    if not auth_token:
-        await websocket.accept()
-        await websocket.send_text(json.dumps({"event": "ERROR", "message": "Thiếu token xác thực"}, ensure_ascii=False))
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-        return
-
     try:
-        user_id = authenticate_websocket(auth_token)
+        user_id = authenticate_websocket_user(websocket, token or access_token)
     except Exception as exc:
         await websocket.accept()
-        await websocket.send_text(json.dumps({"event": "ERROR", "message": f"Xác thực thất bại: {exc}"}, ensure_ascii=False))
+        await websocket.send_text(json.dumps({"event": "ERROR", "code": "AUTH", "message": f"Xác thực thất bại: {exc}"}, ensure_ascii=False))
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 

@@ -10,6 +10,7 @@ from fastapi import WebSocket
 from starlette.websockets import WebSocketState
 from app.configs.jwt import ADMIN_PERMISSION_PREFIXES, decode_access_token
 from app.configs.cookie import JWT_ACCESS_COOKIE_NAME
+from app.configs.settings import settings
 
 logger = logging.getLogger(__name__)
 
@@ -308,6 +309,40 @@ def trigger_admin_update(scope: str = "all", detail: Optional[Dict[str, Any]] = 
             asyncio.run(ws_manager.notify_admin_updated(scope=scope, detail=detail))
     except Exception as e:
         logger.debug(f"Failed to trigger admin socket update: {e}")
+
+
+def _is_own_web_page(websocket: WebSocket) -> bool:
+    """
+    Kết nối mở từ chính trang web của mình (cùng tên miền với BE, hoặc nằm trong CORS_ORIGINS).
+    Trình duyệt tự gửi cookie kể cả khi trang lạ mở WebSocket, nên chỉ tin cookie khi Origin đúng.
+    """
+    origin = (websocket.headers.get("origin") or "").strip().rstrip("/").lower()
+    host = (websocket.headers.get("host") or "").strip().lower()
+    if not origin or origin == "null":
+        return False
+    if host and origin in (f"https://{host}", f"http://{host}"):
+        return True
+    allowed = {item.rstrip("/").lower() for item in settings.cors_origins_list if item != "*"}
+    return origin in allowed
+
+
+def authenticate_websocket_user(websocket: WebSocket, token: Optional[str] = None) -> int:
+    """
+    Xác thực người dùng app: ?token= (điện thoại), header Bearer, rồi tới cookie HttpOnly (bản web,
+    JavaScript không đọc được token nên không gửi được ?token=). Trả về user_id, sai thì raise.
+    """
+    header = websocket.headers.get("authorization") or ""
+    explicit = token or (header if header.startswith("Bearer ") else None)
+    cookie = websocket.cookies.get(JWT_ACCESS_COOKIE_NAME) if _is_own_web_page(websocket) else None
+    if explicit:
+        try:
+            return authenticate_websocket(explicit)
+        except Exception:
+            if not cookie:
+                raise
+    if not cookie:
+        raise ValueError("Thiếu token xác thực")
+    return authenticate_websocket(cookie)
 
 
 def authenticate_websocket(token: Optional[str]) -> int:
