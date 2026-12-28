@@ -3,7 +3,7 @@ Quản lý gói tính năng AI & phân quyền intent theo từng tài khoản (
 
 - Admin có thể:
   1. Quản lý danh mục gói dịch vụ AI (lưu trong `App_Setting` khoá `"ai_plans"`):
-     VD: `basic_50k` (2 intent: bán hàng, mua hàng), `standard` (7 intent Cap 1), `pro` (full 17 intent + multi-item + OCR).
+     `standard` (Gói Thường, 200 câu / ngày), `pro` (Gói Quán đông, 1.000 câu / ngày); cả hai đủ 7 intent.
   2. Gán gói HOẶC tùy chỉnh trực tiếp từng intent + `allow_multi_item` + `allow_ocr` cho từng tài khoản (`User_AI_Feature`).
   3. Gán nhanh hàng loạt (bulk assign) cho nhiều tài khoản.
 - Trên luồng AI (`Agent.run`, `Agent._handle_analysis`, `confirm_action`, `ocr_route`):
@@ -96,43 +96,37 @@ DEFAULT_AI_PLANS: Dict[str, Dict[str, Any]] = {
         "allowed_intents": [],
         "allow_multi_item": False,
         "allow_ocr": False,
+        "daily_limit": None,
         "is_system": True,
     },
-    "basic_50k": {
-        "code": "basic_50k",
-        "name": "Gói Cơ Bản 50K",
-        "price_vnd": 50000,
-        "description": "Xử lý 2 nghiệp vụ cốt lõi: Bán hàng & Mua/Nhập hàng. Tối ưu prompt rút gọn.",
-        "allowed_intents": ["ban_hang", "mua_hang"],
-        "allow_multi_item": False,
-        "allow_ocr": False,
-        "is_system": True,
-    },
+    # Hai gói bán ra: cùng đủ 7 nghiệp vụ, khác nhau ở số câu AI mỗi ngày
     "standard": {
         "code": "standard",
-        "name": "Gói Tiêu Chuẩn",
-        "price_vnd": 90000,
-        "description": "3 nghiệp vụ thu chi hằng ngày: Bán hàng, Mua/Nhập hàng & Chi phí kinh doanh.",
-        "allowed_intents": [
-            "ban_hang",
-            "mua_hang",
-            "chi_phi",
-        ],
+        "name": "Gói Thường",
+        "price_vnd": 79000,
+        "description": "Cho quán nhỏ và vừa. Nói hoặc gõ câu để ghi sổ, đủ 7 nghiệp vụ.",
+        "allowed_intents": None,  # None = đủ 7 nghiệp vụ
         "allow_multi_item": False,
         "allow_ocr": False,
+        "daily_limit": 200,
         "is_system": True,
     },
     "pro": {
         "code": "pro",
-        "name": "Gói Đầy Đủ (7 Intent)",
-        "price_vnd": 150000,
-        "description": "Mở khóa đầy đủ 7 nghiệp vụ giao dịch tài chính & công nợ cốt lõi (bán, mua, chi phí, 4 loại công nợ).",
-        "allowed_intents": None,  # None = không giới hạn (full 7 intents)
+        "name": "Gói Quán đông",
+        "price_vnd": 199000,
+        "description": "Cho quán bán nhiều, ghi từng đơn cả ngày. Đủ 7 nghiệp vụ.",
+        "allowed_intents": None,
         "allow_multi_item": False,
         "allow_ocr": False,
+        "daily_limit": 1000,
         "is_system": True,
     },
 }
+
+
+# Dùng thử có số câu mỗi ngày như gói này
+TRIAL_LIKE_PLAN = "standard"
 
 
 # =====================================================================
@@ -153,6 +147,12 @@ class UserAIConfig:
     note: Optional[str] = None
     # Chưa gán gói: đang (hoặc đã hết) dùng thử, hạn tính từ ngày đăng ký, không có dòng trong DB
     is_trial: bool = False
+    # Chủ quán, khi nhân viên dùng theo gói của chủ: số câu AI tính chung vào đây
+    owner_id: Optional[int] = None
+
+    @property
+    def payer_id(self) -> int:
+        return self.owner_id or self.user_id
 
     @property
     def is_unrestricted(self) -> bool:
@@ -286,9 +286,9 @@ def _resolve_config(db: Session, user_id: int, row: Any, user: Any = None) -> Us
         owner_row = db.query(UserAIFeature).filter(UserAIFeature.user_id == store.user_id).first()
         owner = db.query(User).filter(User.user_id == store.user_id).first()
         if owner_row is not None:
-            return replace(_row_to_config(store.user_id, owner_row), user_id=user_id)
+            return replace(_row_to_config(store.user_id, owner_row), user_id=user_id, owner_id=store.user_id)
         if owner is not None:
-            return replace(_trial_config(owner), user_id=user_id)
+            return replace(_trial_config(owner), user_id=user_id, owner_id=store.user_id)
     return _trial_config(user)
 
 
@@ -369,6 +369,19 @@ def locked_intent_message(intent: Optional[str], plan_code: Optional[str] = None
 # QUẢN LÝ GÓI AI (PLANS) LƯU TRONG App_Setting
 # =====================================================================
 
+def _clean_daily_limit(value: Any) -> Optional[int]:
+    """Số câu AI mỗi ngày của gói; None = không giới hạn."""
+    try:
+        return int(value) if value is not None and int(value) > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def plan_daily_limit(cfg: UserAIConfig, plans: Dict[str, Dict[str, Any]]) -> Optional[int]:
+    code = TRIAL_LIKE_PLAN if cfg.is_trial else cfg.plan_code
+    return (plans.get(code) or {}).get("daily_limit") if code else None
+
+
 def _merge_plans(stored: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
     plans = copy.deepcopy(DEFAULT_AI_PLANS)
     if not isinstance(stored, dict):
@@ -386,6 +399,7 @@ def _merge_plans(stored: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
             "allowed_intents": allowed,
             "allow_multi_item": bool(raw.get("allow_multi_item", True)),
             "allow_ocr": bool(raw.get("allow_ocr", True)),
+            "daily_limit": _clean_daily_limit(raw.get("daily_limit", (plans.get(code) or {}).get("daily_limit"))),
             "is_system": is_system,
         }
     return plans
@@ -454,6 +468,7 @@ def upsert_plan(
     allow_multi_item: bool,
     allow_ocr: bool,
     admin_id: Optional[int] = None,
+    daily_limit: Any = ...,
 ) -> Dict[str, Any]:
     code = plan_code.strip().lower()
     if not code or len(code) > 64:
@@ -463,6 +478,8 @@ def upsert_plan(
 
     normalized = normalize_intent_list(allowed_intents, strict=True)
     plans = get_plans(db)
+    if daily_limit is ...:  # client cũ không gửi: giữ mức đang có
+        daily_limit = (plans.get(code) or {}).get("daily_limit")
     plans[code] = {
         "code": code,
         "name": name.strip() or code,
@@ -471,6 +488,7 @@ def upsert_plan(
         "allowed_intents": normalized,
         "allow_multi_item": bool(allow_multi_item),
         "allow_ocr": bool(allow_ocr),
+        "daily_limit": _clean_daily_limit(daily_limit),
         "is_system": code in DEFAULT_AI_PLANS,
     }
     _save_plans_to_db(db, plans, admin_id)
@@ -585,14 +603,23 @@ def list_user_ai_features(
         .all()
     )
 
+    from app.services.ai_usage_service import counts_today
+
+    configs = [_resolve_config(db, u.user_id, feat, user=u) for u, feat in rows]
+    used = counts_today(db, [c.payer_id for c in configs])
+    plans = get_plans(db)
     items = [
-        format_user_ai_feature(
-            user=u,
-            cfg=_resolve_config(db, u.user_id, feat, user=u),
-            updated_at=feat.updated_at if feat else None,
-            updated_by=feat.updated_by if feat else None,
-        )
-        for u, feat in rows
+        {
+            **format_user_ai_feature(
+                user=u,
+                cfg=cfg,
+                updated_at=feat.updated_at if feat else None,
+                updated_by=feat.updated_by if feat else None,
+            ),
+            "used_today": used.get(cfg.payer_id, 0),
+            "daily_limit": plan_daily_limit(cfg, plans),
+        }
+        for (u, feat), cfg in zip(rows, configs)
     ]
     total_pages = max(1, (total + limit - 1) // limit)
     return {

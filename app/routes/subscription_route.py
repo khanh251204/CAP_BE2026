@@ -18,13 +18,12 @@ from app.configs.database import get_db
 from app.configs.jwt import get_current_user_id, require_permission
 from app.configs.settings import settings
 from app.services import ai_feature_service as ai
+from app.services.ai_usage_service import get_usage
 from app.services.system_log_service import log_event
 
 router = APIRouter(tags=["Subscription"], dependencies=[Depends(require_permission("subscription:manage"))])
 
 PaymentProvider = Literal["demo", "google_play", "app_store"]
-# Tên gói trong mã sản phẩm khai báo trên App Store Connect / Google Play Console (dùng chung hai cửa hàng)
-PRODUCT_KEYS = {"basic_50k": "basic"}
 DURATION_DAYS = {"monthly": 30, "yearly": 365}
 # Gói năm tính tiền 10 tháng
 PRICE_MONTHS = {"monthly": 1, "yearly": 10}
@@ -38,9 +37,9 @@ class DemoSubscribeRequest(BaseModel):
 
 
 def store_product_id(plan_code: str, cycle: str) -> str:
+    """Mã khai báo trên App Store Connect / Google Play Console, dùng chung hai cửa hàng."""
     # App Store không nhận dấu gạch ngang trong Product ID
-    key = PRODUCT_KEYS.get(plan_code, plan_code).replace("-", "_")
-    return f"voicecash_{key}_{cycle}"
+    return f"voicecash_{plan_code.replace('-', '_')}_{cycle}"
 
 
 def demo_payment_enabled() -> bool:
@@ -48,7 +47,7 @@ def demo_payment_enabled() -> bool:
     return settings.DEMO_PAYMENT_ENABLED and env not in ("production", "prod")
 
 
-def _current(cfg: ai.UserAIConfig, plans: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+def _current(cfg: ai.UserAIConfig, plans: Dict[str, Dict[str, Any]], db: Session) -> Dict[str, Any]:
     plan = plans.get(cfg.plan_code) if cfg.plan_code else None
     effective = cfg.effective_intents()
     if plan:
@@ -67,6 +66,8 @@ def _current(cfg: ai.UserAIConfig, plans: Dict[str, Dict[str, Any]]) -> Dict[str
         "effective_intents": effective,
         "allow_multi_item": cfg.allow_multi_item,
         "allow_ocr": cfg.allow_ocr,
+        "daily_limit": ai.plan_daily_limit(cfg, plans),
+        "usage_today": get_usage(cfg, db).to_dict(),
         "subscribed_at": cfg.subscribed_at.isoformat() if cfg.subscribed_at else None,
         "expires_at": cfg.expires_at.isoformat() if cfg.expires_at else None,
         "days_remaining": cfg.days_remaining,
@@ -94,6 +95,7 @@ def list_plans(user_id: int = Depends(get_current_user_id), db: Session = Depend
             "intent_labels": [ai.INTENT_LABELS.get(c, c) for c in codes],
             "allow_multi_item": bool(plan.get("allow_multi_item")),
             "allow_ocr": bool(plan.get("allow_ocr")),
+            "daily_limit": plan.get("daily_limit"),
             "product_ids": {cycle: store_product_id(plan["code"], cycle) for cycle in DURATION_DAYS},
             # Gói đã hết hạn thì cho mua lại
             "is_current": cfg.plan_code == plan["code"] and cfg.subscription_status != "EXPIRED",
@@ -101,7 +103,7 @@ def list_plans(user_id: int = Depends(get_current_user_id), db: Session = Depend
     return {
         "success": True,
         "data": {
-            "current": _current(cfg, plans),
+            "current": _current(cfg, plans, db),
             "plans": items,
             "demo_payment_enabled": demo_payment_enabled(),
         },
@@ -168,6 +170,6 @@ def subscribe_demo(
             "order_id": order_id,
             "amount_vnd": amount,
             "is_demo": True,
-            "current": _current(ai.get_user_ai_config(user_id, db=db), plans),
+            "current": _current(ai.get_user_ai_config(user_id, db=db), plans, db),
         },
     }

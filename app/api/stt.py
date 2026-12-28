@@ -24,7 +24,8 @@ from app.services.audio import (
     SpeakerNotVerifiedError,
     ALLOWED_EXTENSIONS
 )
-from app.services.ai_feature_service import get_user_ai_config, plan_expired_message
+from app.services.ai_feature_service import get_user_ai_config
+from app.services.ai_usage_service import check_blocked
 from app.services.gemini_service import gemini_service
 from app.services.local_whisper_service import local_whisper_service
 from app.services.system_log_service import log_event
@@ -320,10 +321,10 @@ STT_PROVIDERS = {
 
 
 def require_active_plan(user_id: int = Depends(get_current_user_id)) -> None:
-    """Gói AI hết hạn → 402, không chạy nhận diện giọng nói."""
-    cfg = get_user_ai_config(user_id)
-    if cfg.is_expired:
-        raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED, plan_expired_message(cfg))
+    """Gói AI hết hạn hoặc hết lượt hôm nay → 402, không chạy nhận diện giọng nói."""
+    blocked = check_blocked(get_user_ai_config(user_id))
+    if blocked:
+        raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED, blocked[1])
 
 
 @router.post(
@@ -432,9 +433,9 @@ async def live_transcription_ws(
         return
 
     await websocket.accept()
-    ai_config = await asyncio.to_thread(get_user_ai_config, user_id)
-    if ai_config.is_expired:
-        await websocket.send_text(json.dumps({"event": "ERROR", "message": plan_expired_message(ai_config)}, ensure_ascii=False))
+    blocked = await asyncio.to_thread(lambda: check_blocked(get_user_ai_config(user_id)))
+    if blocked:
+        await websocket.send_text(json.dumps({"event": "ERROR", "message": blocked[1]}, ensure_ascii=False))
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
     info = local_whisper_service.get_active_info()

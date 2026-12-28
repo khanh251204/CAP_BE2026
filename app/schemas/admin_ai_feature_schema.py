@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 
 
 class AdminAIPlanUpsertRequest(BaseModel):
-    name: str = Field(..., min_length=1, max_length=100, description="Tên gói hiển thị (VD: Gói Cơ Bản 50K)")
+    name: str = Field(..., min_length=1, max_length=100, description="Tên gói hiển thị (VD: Gói Thường)")
     price_vnd: int = Field(0, ge=0, description="Giá gói (VNĐ)")
     description: str = Field("", max_length=500, description="Mô tả ngắn về gói")
     allowed_intents: Optional[List[str]] = Field(
@@ -13,13 +13,14 @@ class AdminAIPlanUpsertRequest(BaseModel):
     )
     allow_multi_item: bool = Field(True, description="Cho phép tách nhiều sản phẩm trong 1 câu nói")
     allow_ocr: bool = Field(True, description="Cho phép quét hóa đơn nhập hàng (OCR)")
+    daily_limit: Optional[int] = Field(None, ge=1, le=100000, description="Số câu AI mỗi ngày; null = không giới hạn")
 
 
 class AdminUserAIFeatureUpdateRequest(BaseModel):
     plan_code: Optional[str] = Field(
         None,
         max_length=64,
-        description="Mã gói muốn gán (VD: 'basic_50k', 'standard', 'pro', 'locked'). Để trống nếu tùy chỉnh riêng từng intent.",
+        description="Mã gói muốn gán (VD: 'standard', 'pro', 'locked'). Để trống nếu tùy chỉnh riêng từng intent.",
     )
     allowed_intents: Optional[List[str]] = Field(
         None,

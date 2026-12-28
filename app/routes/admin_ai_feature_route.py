@@ -63,7 +63,7 @@ def list_ai_plans(db: Session = Depends(get_db)):
 @router.put(
     "/plans/{plan_code}",
     summary="Tạo mới hoặc cập nhật gói AI",
-    description="VD: Tạo gói `basic_50k` chỉ mở `['ban_hang', 'mua_hang']`, tắt multi-item & OCR.",
+    description="VD: Gói `standard` mở đủ 7 intent, 200 câu AI mỗi ngày (`daily_limit`).",
     dependencies=[_manage_perm],
 )
 def upsert_ai_plan(
@@ -83,6 +83,7 @@ def upsert_ai_plan(
             allow_multi_item=body.allow_multi_item,
             allow_ocr=body.allow_ocr,
             admin_id=current_admin_id,
+            daily_limit=body.daily_limit if "daily_limit" in body.model_fields_set else ...,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
@@ -91,7 +92,7 @@ def upsert_ai_plan(
         "INFO",
         "ADMIN",
         f"Admin cập nhật gói AI '{plan_code}'",
-        detail={"plan_code": plan_code, "allowed_intents": body.allowed_intents},
+        detail={"plan_code": plan_code, "allowed_intents": body.allowed_intents, "daily_limit": data["daily_limit"]},
         user_id=current_admin_id,
     )
     return {"success": True, "data": data}
@@ -121,7 +122,7 @@ def delete_ai_plan(
 @router.get(
     "/users",
     summary="Danh sách cấu hình AI theo tài khoản",
-    description="Lọc theo từ khóa (tên/email/SĐT) hoặc `plan_code` (vd: `basic_50k`, `standard`, `pro`, `custom`, `default`).",
+    description="Lọc theo từ khóa (tên/email/SĐT) hoặc `plan_code` (vd: `standard`, `pro`, `custom`, `default`).",
     dependencies=[_read_perm],
 )
 def list_user_ai_features(
@@ -153,7 +154,7 @@ def get_user_ai_feature(user_id: int, db: Session = Depends(get_db)):
     "/users/{user_id}",
     summary="Gán gói hoặc tùy chỉnh intent AI cho tài khoản",
     description=(
-        "Gửi `{\"plan_code\": \"basic_50k\"}` để áp nhanh gói 50k (2 intent), hoặc gửi "
+        "Gửi `{\"plan_code\": \"standard\"}` để áp nhanh Gói Thường, hoặc gửi "
         "`{\"allowed_intents\": [\"ban_hang\", \"mua_hang\", \"chi_phi\"], \"allow_multi_item\": false, \"allow_ocr\": false}` "
         "để bật/tắt tùy chỉnh từng chức năng. Có hiệu lực ngay lập tức (xóa cache)."
     ),

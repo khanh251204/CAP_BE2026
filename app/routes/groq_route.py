@@ -25,6 +25,7 @@ from fastapi import (
 from app.configs.permissions import INTENT_PERMISSIONS
 from app.services.permission_service import PermissionService
 from app.services.groq_service import groq_service
+from app.services.ai_usage_service import count_one, save_one
 from app.ai.core.agent import Agent as TransactionAgent
 from app.ai.core.form_draft import FORM_INTENTS, build_entities, describe
 
@@ -233,6 +234,13 @@ async def voice_transaction(
                 and (mcp_res_top.get("success") is False or mcp_res_top.get("status") in ("error", "need_information"))
             )
         )
+
+        # Tính một câu AI vào lượt hôm nay của quán: chỉ câu đã qua LLM và ra kết quả ("xác nhận" không có analysis)
+        if not is_ai_failed and isinstance(analysis_data, dict) and background_tasks is not None:
+            payer_id, usage_notice = await asyncio.to_thread(count_one, current_user_id)
+            background_tasks.add_task(save_one, payer_id)
+            if usage_notice:
+                result["usage_notice"] = usage_notice
 
         if (
             prev_pending_voice_id

@@ -27,6 +27,7 @@ from app.models.product_unit_model import ProductUnit
 from app.models.audit_log_model import AuditLog
 from app.models.app_setting_model import AppSetting
 from app.models.user_ai_feature_model import UserAIFeature
+from app.models.ai_usage_daily_model import AIUsageDaily
 
 __all__ = [
     "User",
@@ -60,6 +61,7 @@ __all__ = [
     "AuditLog",
     "AppSetting",
     "UserAIFeature",
+    "AIUsageDaily",
 ]
 from app.models.user_lock_history_model import UserLockHistory
 from app.models.feedback_model import Feedback  # noqa: E402,F401
