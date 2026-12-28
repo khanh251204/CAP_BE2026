@@ -19,6 +19,7 @@ from typing import List, Optional
 
 from app.configs.settings import settings
 from app.services.audio.hallucination import is_speech_hallucination
+from app.services.zipformer_tail import TAIL_BLANK_PENALTY, decode_with_tail
 
 logger = logging.getLogger(__name__)
 
@@ -200,6 +201,7 @@ class LocalWhisperService:
         self._loaded = False
         self._backend: Optional[str] = None  # "sherpa_onnx" | "faster_whisper" | "transformers"
         self._model = None
+        self._tail_model = None  # Zipformer: lần giải mã thứ hai để đọc bù cuối câu
         self._processor = None
         self._device: str = "cpu"
         self._dtype = None
@@ -293,7 +295,7 @@ class LocalWhisperService:
         joi = next(f for f in files if f.startswith("joiner") and f.endswith(".onnx"))
 
         logger.info(f"Loading Local Fine-tuned Zipformer (sherpa-onnx INT8) from {model_dir} on CPU")
-        self._model = sherpa_onnx.OfflineRecognizer.from_transducer(
+        common = dict(
             tokens=os.path.join(model_dir, "tokens.txt"),
             encoder=os.path.join(model_dir, enc),
             decoder=os.path.join(model_dir, dec),
@@ -301,8 +303,14 @@ class LocalWhisperService:
             num_threads=_stt_num_threads(),
             sample_rate=16000,
             feature_dim=80,
-            decoding_method="greedy_search",
             provider="cpu",
+        )
+        # greedy_search hay dừng sớm, mất chữ cuối câu; beam search đỡ hơn và chỉ chậm thêm ~15%
+        self._model = sherpa_onnx.OfflineRecognizer.from_transducer(
+            decoding_method="modified_beam_search", max_active_paths=8, **common
+        )
+        self._tail_model = sherpa_onnx.OfflineRecognizer.from_transducer(
+            decoding_method="greedy_search", blank_penalty=TAIL_BLANK_PENALTY, **common
         )
         self._backend = "sherpa_onnx"
         self._device = "cpu"
@@ -398,13 +406,9 @@ class LocalWhisperService:
         self._ensure_loaded()
 
         if self._backend == "sherpa_onnx":
-            def _decode():
-                stream = self._model.create_stream()
-                stream.accept_waveform(16000, audio)
-                self._model.decode_stream(stream)
-                return stream.result.text
-
-            raw = self._run_decode(_decode, skip_if_busy)
+            raw = self._run_decode(
+                lambda: decode_with_tail(self._model, self._tail_model, audio, rescue=not skip_if_busy), skip_if_busy
+            )
             if raw is None:
                 return ""
             text = _format_zipformer_output(raw)
@@ -433,10 +437,7 @@ class LocalWhisperService:
         """Giải mã một file WAV (gọi trong khoá giải mã)."""
         if self._backend == "sherpa_onnx":
             wav = _read_wav_mono_16k(file_path)
-            stream = self._model.create_stream()
-            stream.accept_waveform(16000, wav)
-            self._model.decode_stream(stream)
-            return _format_zipformer_output(stream.result.text)
+            return _format_zipformer_output(decode_with_tail(self._model, self._tail_model, wav))
         elif self._backend == "faster_whisper":
             segments, _ = self._model.transcribe(
                 file_path, language="vi", beam_size=1, temperature=0.0, vad_filter=False

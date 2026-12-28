@@ -5,7 +5,6 @@ from typing import Optional
 WHISPER_HALLUCINATION_PATTERNS = [
     r"ghiền\s+mì\s+gõ",
     r"ghien\s+mi\s+go",
-    r"mì\s+gõ",
     r"subcribe",
     r"subscribe",
     r"đăng\s+ký\s+kênh",
@@ -28,8 +27,8 @@ WHISPER_HALLUCINATION_PATTERNS = [
     r"amara\.org",
     r"phụ\s+đề\s+bởi",
     r"bản\s+dịch\s+bởi",
-    r"hãy\s+nhấn\s+chuông",
-    r"bấm\s+chuông",
+    # Không chặn riêng "mì gõ", "bấm chuông": đó là món / hàng có thật ("bán 2 tô mì gõ")
+    r"(?:nhấn|bấm)\s+chuông\s+(?:để|thông\s+báo|đăng\s+ký|nhận)",
 ]
 
 COMPILED_PATTERNS = [re.compile(p, re.IGNORECASE) for p in WHISPER_HALLUCINATION_PATTERNS]

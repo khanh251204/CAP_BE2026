@@ -46,7 +46,8 @@ class AudioPipeline:
     def process(self, input_path: str, user_id: Optional[int] = None) -> str:
         """
         Thực hiện pipeline tiền xử lý audio.
-        - Mặc định (adaptive=False): Decode -> WebRTC VAD (nhanh ~2.3ms, bỏ Denoise) -> Optional SV.
+        - Mặc định (adaptive=False): Decode -> WebRTC VAD chỉ để phát hiện im lặng -> Optional SV.
+          Trả về nguyên bản ghi: cắt khoảng lặng làm Zipformer nghe sai ("ba cân" -> "bà cần").
         - Nếu adaptive=True: Decode -> Quality Analysis -> Fast Path / Recovery Path -> Optional SV.
         Người gọi chịu trách nhiệm xóa file cuối cùng sau khi sử dụng.
         """
@@ -65,13 +66,17 @@ class AudioPipeline:
             self.decoder.decode_and_normalize(input_path, decoded_path)
 
             if not self.adaptive:
-                # Chế độ mặc định (WebRTC VAD cố định): bỏ quality analyzer & FFmpeg denoise
-                intermediate_files.append(decoded_path)
+                # Chế độ mặc định: bỏ quality analyzer & FFmpeg denoise
+                current_path = decoded_path
                 tmp_vad = tempfile.NamedTemporaryFile(suffix="_vad.wav", delete=False)
                 tmp_vad.close()
                 vad_path = tmp_vad.name
-                self.vad.process(decoded_path, vad_path)
-                current_path = vad_path
+                intermediate_files.append(vad_path)
+                try:
+                    self.vad.process(decoded_path, vad_path)  # ném NoSpeechError / AudioTooShortError
+                except Exception:
+                    intermediate_files.append(decoded_path)
+                    raise
             else:
                 # Bước 2: Đánh giá chất lượng âm thanh (SNR, clipping, silence, speech duration)
                 metrics = self.quality_analyzer.analyze_wav(decoded_path)
