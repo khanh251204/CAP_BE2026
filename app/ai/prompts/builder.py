@@ -12,6 +12,7 @@ from functools import lru_cache
 from typing import Dict, FrozenSet, Iterable, List, Optional, Tuple
 
 from app.ai.prompts.common import COMMON_RULES
+from app.ai.prompts.multi_transaction import build_multi_transaction_rules
 from app.ai.prompts.tra_cuu import TRA_CUU_RULES
 
 # Thứ tự chuẩn 17 intent trong bảng prompt
@@ -394,6 +395,7 @@ def _cached_pruned_prompt(
         f"{COMMON_RULES}"
         f"{intent_section}"
         f"{entity_section}"
+        f"{build_multi_transaction_rules(enabled_intents)}"
         f"{output_section}"
     ).strip()
     if current_date:

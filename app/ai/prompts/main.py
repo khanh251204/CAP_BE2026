@@ -2,22 +2,17 @@
 from app.ai.prompts.common import COMMON_RULES
 from app.ai.prompts.intent import INTENT_RULES
 from app.ai.prompts.entity import ENTITY_RULES
+from app.ai.prompts.multi_transaction import MULTI_TRANSACTION_RULES
 from app.ai.prompts.output import OUTPUT_FORMAT_AND_EXAMPLES
 from app.ai.prompts.tra_cuu import TRA_CUU_RULES
 
-
-MULTI_TURN_RULES = """
-# MULTI-TURN RULES
-1. Merge: Điền trường null hoặc ghi đè khi sửa đổi. Giữ nguyên giá trị cũ nếu không được nhắc tới.
-2. Giữ nguyên `intent` và `type` trừ khi người dùng đổi rõ hành động (ví dụ: "nhầm, bán chứ không mua").
-"""
 
 SYSTEM_PROMPT = f"""You are an AI for Vietnamese transaction logging. Parse Speech-to-Text inputs into JSON.
 {COMMON_RULES}
 {INTENT_RULES}
 {ENTITY_RULES}
 {TRA_CUU_RULES}
-{MULTI_TURN_RULES}
+{MULTI_TRANSACTION_RULES}
 {OUTPUT_FORMAT_AND_EXAMPLES}
 """.strip()
 

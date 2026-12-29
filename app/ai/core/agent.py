@@ -16,6 +16,15 @@ from app.ai.intents.missing_info import (
     restore_negative_numbers,
 )
 from app.ai.core.multi_item import build_multi_item_draft, resolve_multi_intent
+from app.ai.core.multi_transaction import (
+    DRAFT_TTL_SECONDS,
+    draft_choice_key,
+    draft_key,
+    extract_transactions,
+    run_one,
+    run_transactions,
+    unwrap_single,
+)
 from app.ai.core.party_choice import load_choice, resolve_party, show_party_note
 from app.services.session_store_service import SessionStoreService
 from app.services.sales_policy import (
@@ -87,8 +96,16 @@ class Agent:
     async def run(
         self,
         user_id: int,
-        text: str
+        text: str,
+        source: Optional[dict] = None,
+        accept_transactions: bool = False,
+        draft_id: Optional[str] = None,
     ) -> dict:
+        """
+        accept_transactions: app hiểu kết quả nhiều giao dịch; app cũ thì được mời nói từng việc.
+        source: voice_id / input_method gắn vào từng bản nháp của câu nhiều giao dịch.
+        draft_id: sửa lại câu của một phiếu trong câu nhiều giao dịch, giữ nguyên các phiếu khác.
+        """
         # 1. Kiểm tra xác nhận nếu có pending confirmation
         normalized_text = text.strip().lower()
         if normalized_text in CONFIRM_WORDS:
@@ -164,13 +181,55 @@ class Agent:
                 knowledge
             )
 
+        # 3b. Nhiều giao dịch trong một câu: mỗi giao dịch một bản nháp riêng
+        parts = extract_transactions(analysis)
+        if parts and not accept_transactions:
+            return {
+                "success": False,
+                "status": "need_information",
+                "user_id": user_id,
+                "intent": parts[0]["intent"],
+                "analysis": analysis,
+                "message": f"Câu này có {len(parts)} giao dịch. Bạn nói từng giao dịch một giúp mình, "
+                           "hoặc cập nhật app để ghi cùng lúc.",
+            }
+        if parts:
+            if not draft_id:
+                # Câu mới thay cho bản nháp đang chờ, giống câu một giao dịch
+                SessionStoreService.delete_confirmation(user_id)
+            return await run_transactions(
+                self, user_id, input_to_model, analysis, parts, sale_price, source or {}, ai_config
+            )
+        analysis = unwrap_single(analysis)
+
         if isinstance(analysis, dict) and analysis.get("intent") in ("mua_hang", "nhap_hang"):
             ents = {**(analysis.get("entities") or {}), ASK_SALE_PRICE_KEY: True}
             if sale_price is not None:
                 ents["sale_price"] = sale_price
             analysis = {**analysis, "entities": ents}
 
+        if draft_id and isinstance(analysis, dict):
+            saved = {
+                "intent": analysis.get("intent") or "khac", "entities": analysis.get("entities") or {},
+                "text": input_to_model, "structured": False, **(source or {}),
+            }
+            result = await run_one(self, user_id, saved, draft_id, ai_config)
+            return {**result, "text": text, "analysis": {**analysis, **(result.get("analysis") or {})}}
+
         return await self._handle_analysis(user_id, text, input_to_model, analysis, ai_config=ai_config)
+
+    async def handle_part(
+        self, user_id: int, saved: dict, draft_id: str, source: dict, ai_config: Optional[UserAIConfig] = None
+    ) -> dict:
+        """Một giao dịch trong câu nhiều giao dịch: chạy các bước sau LLM, cất vào bản nháp riêng."""
+        analysis = {
+            "intent": saved["intent"], "entities": dict(saved["entities"]),
+            "status": "success", "original_text": saved["text"],
+        }
+        return await self._handle_analysis(
+            user_id, saved["text"], saved["text"], analysis,
+            structured=bool(saved.get("structured")), ai_config=ai_config, draft_id=draft_id, source=source,
+        )
 
     async def run_structured(
         self,
@@ -178,6 +237,8 @@ class Agent:
         intent: str,
         entities: dict,
         text: str = "",
+        draft_id: Optional[str] = None,
+        source: Optional[dict] = None,
     ) -> dict:
         """
         Nhập bằng biểu mẫu (không qua LLM): app gửi sẵn intent + entities đã chọn.
@@ -192,27 +253,56 @@ class Agent:
             "input_source": "FORM",
         }
         return await self._handle_analysis(
-            user_id, text, text, analysis, structured=True, ai_config=get_user_ai_config(user_id)
+            user_id, text, text, analysis, structured=True, ai_config=get_user_ai_config(user_id),
+            draft_id=draft_id, source=source,
         )
 
-    async def resume_with_party(self, user_id: int, choice_id: str, party_id: int) -> Optional[dict]:
+    async def resume_with_party(
+        self, user_id: int, choice_id: str, party_id: int, draft_id: Optional[str] = None
+    ) -> Optional[dict]:
         """
         Người dùng vừa chọn đúng người trong danh sách trùng tên: chạy tiếp phần đã phân tích, không gọi LLM.
         Trả về None nếu lượt chọn đã hết hạn.
         """
-        saved = await asyncio.to_thread(load_choice, user_id, choice_id, party_id)
+        saved = await asyncio.to_thread(
+            load_choice, user_id, choice_id, party_id, draft_choice_key(user_id, draft_id) if draft_id else None
+        )
         if not saved:
             return None
         entities = {**saved["entities"], f"{saved['kind']}_id": party_id}
-        result = await self.run_structured(user_id, saved["intent"], entities, saved.get("text") or "")
-        SessionStoreService.update_confirmation(
-            user_id, {"voice_id": saved.get("voice_id"), "input_method": saved.get("input_method") or "MANUAL"}
+        source = {"voice_id": saved.get("voice_id"), "input_method": saved.get("input_method") or "MANUAL"}
+        result = await self.run_structured(
+            user_id, saved["intent"], entities, saved.get("text") or "", draft_id=draft_id, source=source
         )
+        if draft_id:
+            return {**result, "draft_id": draft_id, "text": saved.get("text") or ""}
+        SessionStoreService.update_confirmation(user_id, source)
         return result
 
-    async def _resolve_party(self, user_id: int, intent: str, entities: dict, text: str):
+    @staticmethod
+    def _save_draft(user_id: int, intent: str, payload: dict, draft_id: Optional[str], source: Optional[dict]) -> None:
+        if draft_id:
+            SessionStoreService.save_confirmation(
+                session_key=draft_key(user_id, draft_id),
+                data={"intent": intent, "payload": payload, **(source or {})},
+                user_id=user_id,
+                ttl_seconds=DRAFT_TTL_SECONDS,
+            )
+            return
+        SessionStoreService.save_confirmation(
+            session_key=user_id, data={"intent": intent, "payload": payload}, user_id=user_id
+        )
+
+    async def _resolve_party(
+        self, user_id: int, intent: str, entities: dict, text: str,
+        draft_id: Optional[str] = None, source: Optional[dict] = None,
+    ):
+        key = draft_choice_key(user_id, draft_id) if draft_id else None
         try:
-            return await asyncio.to_thread(resolve_party, user_id, intent, entities, text)
+            found = await asyncio.to_thread(resolve_party, user_id, intent, entities, text, key)
+            if key and source and found[2] and found[2].get("party_choice"):
+                SessionStoreService.update_confirmation(key, source, ttl_seconds=DRAFT_TTL_SECONDS)
+            return found
         except Exception:
             # Không tra được danh bạ: handler vẫn tự tìm và tự báo trùng tên, không ghi nhầm người
             logger.warning("Không xác định trước được khách / nhà cung cấp", exc_info=True)
@@ -226,7 +316,10 @@ class Agent:
         analysis: Any,
         structured: bool = False,
         ai_config: Optional[UserAIConfig] = None,
+        draft_id: Optional[str] = None,
+        source: Optional[dict] = None,
     ) -> dict:
+        # draft_id: một phiếu trong câu nhiều giao dịch, cất riêng chứ không dùng chỗ chung của tài khoản
         # structured=True: dữ liệu từ biểu mẫu là chính xác, không cần các bước "sửa lỗi LLM" dựa trên câu chữ
         cfg = ai_config or get_user_ai_config(user_id)
         # 4. Kiểm tra format kết quả phân tích
@@ -279,7 +372,9 @@ class Agent:
             # Tiền đã trả là của cả đơn ("bán 2 coca và 3 mì 80k, khách trả 50k")
             if not structured:
                 entities = resolve_amount_paid(intent, entities, input_to_model)
-            entities, party_note, party_error = await self._resolve_party(user_id, intent, entities, input_to_model)
+            entities, party_note, party_error = await self._resolve_party(
+                user_id, intent, entities, input_to_model, draft_id, source
+            )
             handler_result = party_error or show_party_note(
                 intent,
                 await build_multi_item_draft(self.router, intent, user_id, entities, input_to_model),
@@ -287,11 +382,7 @@ class Agent:
             )
             # Cùng dạng kết quả với handler một sản phẩm (bước 9) để app xử lý giống nhau
             if handler_result.get("status") == "waiting_confirmation":
-                SessionStoreService.save_confirmation(
-                    session_key=user_id,
-                    data={"intent": intent, "payload": handler_result["payload"]},
-                    user_id=user_id,
-                )
+                self._save_draft(user_id, intent, handler_result["payload"], draft_id, source)
             return {
                 "success": True,
                 "user_id": user_id,
@@ -387,7 +478,9 @@ class Agent:
         # thì để handler hỏi phần thiếu trước, tránh bắt người dùng chọn người rồi lại phải nói lại cả câu.
         party_note, party_error = None, None
         if not self._missing_info(intent, entities, {}):
-            entities, party_note, party_error = await self._resolve_party(user_id, intent, entities, text)
+            entities, party_note, party_error = await self._resolve_party(
+                user_id, intent, entities, text, draft_id, source
+            )
 
         # 7. Router điều phối sang Intent Handler
         handler_result = party_error or show_party_note(
@@ -403,14 +496,7 @@ class Agent:
 
         # 8. Lưu pending confirmation nếu handler trả về waiting_confirmation
         if handler_result.get("status") == "waiting_confirmation":
-            SessionStoreService.save_confirmation(
-                session_key=user_id,
-                data={
-                    "intent": intent,
-                    "payload": handler_result["payload"]
-                },
-                user_id=user_id
-            )
+            self._save_draft(user_id, intent, handler_result["payload"], draft_id, source)
 
         # 9. Return (tra_cuu: `display_intent` để app dùng lại thẻ báo cáo / tồn kho / sản phẩm đã có;
         # intent thật vẫn ở analysis.intent và mcp_result.intent)

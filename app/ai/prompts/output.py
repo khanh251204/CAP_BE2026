@@ -27,6 +27,4 @@ Return JSON only:
   "missing_fields": [],
   "message": "string|null"
 }
-
-Lưu ý cho sua_san_pham: product=tên cũ, new_product_name=tên mới ("A thành B" => product=A, new_product_name=B).
 """

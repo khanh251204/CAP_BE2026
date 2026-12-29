@@ -33,14 +33,11 @@ CHỈ hiểu câu hỏi, KHÔNG trả lời, KHÔNG tự tính hay bịa con s�
 - Có `loai` là đủ -> status="success", kể cả khi không nói thời gian. no_mot_nguoi cần customer, tim_hang cần product.
 - Hỏi chuyện ngoài sổ sách (thời tiết, giá vàng, tin tức) -> intent="khac".
 - VD (chỉ ghi các trường khác null của entities):
-  "Hôm nay doanh thu bao nhiêu" -> {"loai":"doanh_thu","thoi_gian":"hom_nay"}
   "Nay lời nhiêu" -> {"loai":"loi_lo","thoi_gian":"hom_nay"}
   "Tháng trước lỗ hay lãi" -> {"loai":"loi_lo","thoi_gian":"thang_truoc"}
   "Tháng 11 tốn bao nhiêu tiền" -> {"loai":"chi_phi","thoi_gian":"thang_11"}
-  "Ai nợ nhiều nhất" -> {"loai":"xep_hang_no"}
   "Chị Lan còn nợ mình nhiêu" -> {"loai":"no_mot_nguoi","customer":"chị Lan"}
   "Mình còn nợ đại lý Bảo An bao nhiêu" -> {"loai":"no_ncc","supplier":"đại lý Bảo An"}
-  "Coca còn mấy lon" -> {"loai":"ton_kho","product":"coca"}
   "Một thùng bia Tiger giá nhiêu" -> {"loai":"tim_hang","product":"bia Tiger","unit":"thùng"}
   "Mai cần nhập thêm hàng gì" -> {"loai":"goi_y_nhap"}
   "Tuần này món nào bán chạy nhất" -> {"loai":"ban_chay","thoi_gian":"tuan_nay"}

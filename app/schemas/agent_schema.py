@@ -69,6 +69,9 @@ class AgentConfirmRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
 
     session_id: Optional[str] = Field(None, description="ID phiên làm việc (nếu lưu theo session_id)")
+    draft_id: Optional[str] = Field(
+        None, pattern=r"^[0-9a-f]{32}$", description="Phiếu cần xác nhận, khi câu có nhiều giao dịch"
+    )
     voice_id: Optional[int] = Field(None, description="ID bản ghi âm Voice_Record")
     input_method: Optional[str] = Field(None, description="Phương thức nhập: VOICE hoặc MANUAL")
     corrected_transaction: Optional[CorrectedTransactionSchema] = Field(

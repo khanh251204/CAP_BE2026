@@ -45,9 +45,12 @@ def choice_key(user_id: int) -> str:
     return f"{user_id}:party_choice"
 
 
-def resolve_party(user_id: int, intent: str, entities: dict, text: str) -> Tuple[dict, Optional[str], Optional[dict]]:
+def resolve_party(
+    user_id: int, intent: str, entities: dict, text: str, key: Optional[str] = None
+) -> Tuple[dict, Optional[str], Optional[dict]]:
     """
     Trả về (entities, mô tả của người đã xác định, lỗi).
+    `key`: chỗ cất lượt chọn riêng khi câu có nhiều giao dịch.
     `lỗi` khác None là kết quả handler trả ngay cho app (hỏi chọn người / người không thuộc cửa hàng).
     """
     kind = PARTY_OF_INTENT.get(intent)
@@ -75,7 +78,7 @@ def resolve_party(user_id: int, intent: str, entities: dict, text: str) -> Tuple
             except AmbiguousMatchError as amb:
                 picked = pick_from_text(amb.options, text)
                 if not picked:
-                    return entities, None, _ask(user_id, intent, kind, entities, text, amb)
+                    return entities, None, _ask(user_id, intent, kind, entities, text, amb, key)
                 row = get_party(db, user_id, kind, picked["id"])
             if not row:
                 return entities, None, None  # chưa có người này: handler hỏi tạo mới hoặc báo không tìm thấy
@@ -85,10 +88,10 @@ def resolve_party(user_id: int, intent: str, entities: dict, text: str) -> Tuple
         db.close()
 
 
-def _ask(user_id: int, intent: str, kind: str, entities: dict, text: str, amb: AmbiguousMatchError) -> dict:
+def _ask(user_id: int, intent: str, kind: str, entities: dict, text: str, amb: AmbiguousMatchError, key: Optional[str] = None) -> dict:
     choice_id = uuid.uuid4().hex
     SessionStoreService.save_confirmation(
-        session_key=choice_key(user_id),
+        session_key=key or choice_key(user_id),
         data={
             "intent": intent, "kind": kind, "entities": entities, "text": text,
             "choice_id": choice_id, "option_ids": [o["id"] for o in amb.options],
@@ -106,9 +109,9 @@ def _ask(user_id: int, intent: str, kind: str, entities: dict, text: str, amb: A
     }
 
 
-def load_choice(user_id: int, choice_id: str, chosen_id: int) -> Optional[Dict[str, Any]]:
+def load_choice(user_id: int, choice_id: str, chosen_id: int, key: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """Phần đã phân tích đang chờ chọn người; None nếu hết hạn, đã có câu mới, hoặc id không nằm trong danh sách đã hỏi."""
-    saved = SessionStoreService.get_confirmation(choice_key(user_id))
+    saved = SessionStoreService.get_confirmation(key or choice_key(user_id))
     if not saved or saved.get("choice_id") != choice_id or chosen_id not in (saved.get("option_ids") or []):
         return None
     return saved

@@ -64,7 +64,8 @@ def link_voice_record_to_transaction(
     voice_id: int,
     transaction_id: int,
     user_id: Optional[int] = None,
-    status: str = "SUCCESS"
+    status: str = "SUCCESS",
+    keep_first: bool = False,
 ) -> bool:
     """
     Liên kết VoiceRecord với Transaction sau khi người dùng bấm xác nhận đồng ý giao dịch.
@@ -78,8 +79,12 @@ def link_voice_record_to_transaction(
     if not record:
         return False
 
-    record.transaction_id = transaction_id
+    # Câu nhiều giao dịch: một bản ghi âm chỉ trỏ được một giao dịch, giữ giao dịch lưu đầu tiên
+    if not (keep_first and record.transaction_id):
+        record.transaction_id = transaction_id
     record.status = status
+    if keep_first and status == "SUCCESS":
+        record.error_message = None  # có thể đã bỏ một phiếu trước đó
     if user_id is not None and not record.user_id:
         record.user_id = user_id
 
@@ -105,7 +110,8 @@ def mark_voice_record_rejected(
     db: Session,
     voice_id: int,
     user_id: Optional[int] = None,
-    reason: Optional[str] = "Người dùng không đồng ý xác nhận giao dịch"
+    reason: Optional[str] = "Người dùng không đồng ý xác nhận giao dịch",
+    unless_saved: bool = False,
 ) -> bool:
     """
     Đánh dấu bản ghi khi người dùng không đồng ý / từ chối / hủy bỏ giao dịch.
@@ -118,6 +124,9 @@ def mark_voice_record_rejected(
     record = query.first()
     if not record:
         return False
+    # Câu nhiều giao dịch: bỏ một phiếu không làm hỏng bản ghi âm đã có phiếu khác được lưu
+    if unless_saved and record.transaction_id:
+        return True
 
     record.status = "FAILED"
     record.error_message = reason

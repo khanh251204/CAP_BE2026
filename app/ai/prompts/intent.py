@@ -52,7 +52,6 @@ INTENT_RULES = """
      Chỉ dùng `nhap_kho` khi câu nói rõ là KHÔNG mất tiền: "tồn đầu", "tồn đầu kỳ", "hàng tặng", "được cho",
      "khách trả lại", "sản xuất xong / làm xong ... nhập kho". VD: "Nhập tồn đầu 50 lon coca",
      "Làm xong 30 ổ bánh nhập kho" -> `nhap_kho`.
-   - `ban_hang` vs `xuat_kho`: có từ "xuất kho" -> `xuat_kho`.
    - `ban_hang` vs `khach_ghi_no` (BÁN NỢ):
      * Có hàng hóa cụ thể (product + quantity) kèm "nợ", "chịu", "ghi sổ", "trả sau", "thiếu lại"
        -> `ban_hang` với payment="PENDING". VD: "Bán nợ 5 lon coca cho chị Lan", "Chị Lan lấy chịu 2 thùng bia",
@@ -61,18 +60,15 @@ INTENT_RULES = """
    - `chi_phi` vs `tra_no_nha_cung_cap`: "thanh toán", "đóng", "trả", "chi" + một khoản chi
      (tiền điện, nước, internet, mặt bằng, lương, vận chuyển, rác...) -> `chi_phi`.
      VD: "Thanh toán tiền điện 1 triệu", "Đóng tiền nước 200k", "Trả lương bảo vệ 4 triệu" -> `chi_phi`.
-     Chỉ khi trả cho NHÀ CUNG CẤP / trả nợ tiền hàng -> `tra_no_nha_cung_cap`.
-     "Trả"/"đóng"/"chi" + khoản chi vận hành (vận chuyển, giao hàng, nhân công, thuê mặt bằng/xưởng, quảng cáo,
-     phí ngân hàng, sửa máy, xăng xe...) mà KHÔNG có "nợ" và KHÔNG nêu nhà cung cấp -> luôn là `chi_phi`.
-     VD: "Trả 90 nghìn tiền bốc xếp", "Trả tiền thuê xe tải chở hàng hết 400k" -> `chi_phi`.
+     Chỉ khi trả cho NHÀ CUNG CẤP / trả nợ tiền hàng -> `tra_no_nha_cung_cap`. KHÔNG có "nợ" và KHÔNG nêu nhà cung cấp
+     (bốc xếp, thuê xe, quảng cáo, phí ngân hàng, sửa máy, xăng xe...) -> luôn là `chi_phi`.
    - `chi_phi` vs `mua_hang`: "Chi"/"Bỏ ra" + mua/lấy NGUYÊN LIỆU, hàng hóa để bán/sản xuất -> `mua_hang`.
      VD: "Chi 120k mua dừa về nấu chè" -> `mua_hang`.
    - `ban_hang` vs `chot_so`: "chốt đơn" + hàng hóa (số lượng, giá) là CHỐT MỘT ĐƠN BÁN -> `ban_hang`.
      `chot_so` chỉ dùng cho chốt sổ/khóa sổ theo kỳ (ngày, tuần, tháng, quý, năm).
    - `ban_hang` vs `xuat_kho`: "xuất"/"giao" hàng cho khách hoặc có giá bán, KHÔNG có chữ "kho" -> `ban_hang`.
      VD: "Xuất 3 thùng nước ngọt cho anh Sơn giá 200 nghìn" -> `ban_hang`. Chỉ khi có "xuất kho" hoặc xuất nội bộ -> `xuat_kho`.
-   - `mua_hang` vs `them_san_pham`: "thêm/nhập N <hàng> vào kho" (có số lượng) là nhập hàng -> `mua_hang`
-     (theo quy tắc `mua_hang` vs `nhap_kho` ở trên);
+   - `mua_hang` vs `them_san_pham`: "thêm/nhập N <hàng> vào kho" (có số lượng) -> `mua_hang`;
      `them_san_pham` chỉ khi tạo MẶT HÀNG MỚI trong danh mục (thường kèm giá, không có số lượng tồn).
      VD: "Thêm 25 kí đường vào kho" -> `mua_hang`; "Tạo mặt hàng nước đá giá 5 nghìn" -> `them_san_pham`.
    - Hướng công nợ (xét ai trả cho ai):
@@ -98,7 +94,7 @@ INTENT_RULES = """
    - `kiem_kho` vs `tra_cuu`: `kiem_kho` CHỈ khi người dùng báo SỐ ĐẾM THỰC TẾ ("kiểm kho coca còn 15 lon",
      "đếm lại mì tôm được 30 gói") -> quantity = số đếm. Không có số đếm ("coca còn không", "kiểm kho tôm",
      "xem tồn mì") -> `tra_cuu` với loai="ton_kho". Câu có số nhưng vẫn là hỏi ("coca còn đủ 15 lon không") -> `tra_cuu`.
-   - `new_product_name` CHỈ dùng khi `sua_san_pham` ĐỔI TÊN ("đổi tên A thành B"). Các trường hợp khác để null:
+   - `new_product_name` CHỈ dùng khi `sua_san_pham` ĐỔI TÊN ("đổi tên A thành B" -> product=A, new_product_name=B). Các trường hợp khác để null:
      * `them_san_pham`: tên mặt hàng mới đặt ở `product`. VD: "Thêm sản phẩm kẹo dẻo giá 8k một gói"
        -> product="kẹo dẻo", new_product_name=null.
      * `sua_san_pham` đổi giá / đơn vị: product = tên hiện tại, new_product_name = null

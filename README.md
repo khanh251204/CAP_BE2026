@@ -300,7 +300,7 @@ Bảng chuyển đổi URL cũ → mới: [docs/API_REST_MIGRATION.md](docs/API_
 | :--- | :--- |
 | Auth | `POST /auth/register`, `/auth/login`, `/auth/google`, `/auth/refresh`, `/auth/logout`, `/auth/otp`, `/auth/otp/verification`, `/auth/password-reset` |
 | Người dùng hiện tại | `GET/PATCH /users/me`, `GET /users/me/permissions`, `PUT /users/me/password`, `POST /users/me/devices` |
-| Giọng nói & AI | `POST /speech/transcriptions?provider=groq\|gemini`, `POST /agent/messages`, `POST /agent/pending-action/confirmation`, `DELETE /agent/pending-action` |
+| Giọng nói & AI | `POST /speech/transcriptions?provider=groq\|gemini`, `POST /agent/messages`, `POST /agent/pending-action/confirmation`, `DELETE /agent/pending-action`, `POST /agent/drafts/{draft_id}/recheck` |
 | Sản phẩm | `GET/POST /products` (`?name=`), `GET/PUT/DELETE /products/{id}`, `GET/POST /products/{id}/inventory-transactions`, `POST /products/{id}/stock-counts` |
 | Kho | `GET /inventory/items`, `GET /inventory/alerts`, `GET /inventory/stock` |
 | Bán / mua | `POST /sales`, `POST /purchases` |
@@ -312,6 +312,11 @@ Bảng chuyển đổi URL cũ → mới: [docs/API_REST_MIGRATION.md](docs/API_
 | Thông báo | `GET/POST/DELETE /notifications`, `PATCH/DELETE /notifications/{id}` |
 | Admin | `/admin/dashboard`, `/admin/users`, `/admin/products`, `/admin/transactions`, `/admin/voice-records`, `/admin/voice-corrections`, `/admin/datasets`, `/admin/rbac`, `/admin/closing`, `/admin/system-logs`, `/admin/notifications` |
 | WebSocket | `/ws/reports`, `/ws/dashboard`, `/ws/closing` |
+
+**Nhiều giao dịch trong một câu** (tối đa 3): app gửi `accept_transactions: true` ở `/agent/messages`; câu có từ 2 giao dịch thì trả
+`status: "multi_transaction"` và `transactions[]`, mỗi phần cùng dạng với kết quả một giao dịch, thêm `draft_id` và `text`.
+Lưu / bỏ / chọn người từng phiếu bằng `draft_id` (body của `confirmation`, `party-choice`; query của `DELETE`). Sửa câu một phiếu: gọi lại
+`/agent/messages` kèm `draft_id`. `recheck` kiểm tra lại phiếu lỗi kho, không gọi AI. App cũ không gửi cờ thì được mời nói từng giao dịch.
 
 Hợp đồng API cho Frontend: [docs/api_fe_contract.md](docs/api_fe_contract.md), [docs/ai-api-contract.md](docs/ai-api-contract.md) (một số tài liệu cũ trong `docs/` có thể còn ghi URL trước chuẩn hóa — đối chiếu bảng chuyển đổi ở trên).
 

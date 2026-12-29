@@ -104,14 +104,19 @@ async def voice_transaction(
 
     try:
 
-        result = await transaction_agent.run(
-            user_id=current_user_id,
-            text=request.text
-        )
-
         req_method = getattr(request, "input_method", None)
         is_voice = bool(request.voice_id or (req_method and req_method.upper() == "VOICE"))
         input_method_val = "VOICE" if is_voice else "MANUAL"
+
+        result = await transaction_agent.run(
+            user_id=current_user_id,
+            text=request.text,
+            source={"voice_id": request.voice_id or None, "input_method": input_method_val},
+            accept_transactions=request.accept_transactions,
+            draft_id=request.draft_id,
+        )
+        if request.draft_id and isinstance(result, dict) and not result.get("transactions"):
+            result.update(draft_id=request.draft_id, text=request.text)
 
         if request.voice_id:
             def _sync_update_vr():
@@ -196,14 +201,16 @@ async def voice_transaction(
 
             await asyncio.to_thread(_log_llm_token_usage)
 
-        SessionStoreService.update_confirmation(
-            current_user_id,
-            {
-                "voice_id": request.voice_id if request.voice_id else None,
-                "input_method": input_method_val
-            }
-        )
-        _keep_choice_source(current_user_id, result, request.voice_id, input_method_val)
+        # Câu nhiều giao dịch: nguồn (ghi âm / gõ tay) đã nằm sẵn trong từng bản nháp
+        if not request.draft_id and not result.get("transactions"):
+            SessionStoreService.update_confirmation(
+                current_user_id,
+                {
+                    "voice_id": request.voice_id if request.voice_id else None,
+                    "input_method": input_method_val
+                }
+            )
+            _keep_choice_source(current_user_id, result, request.voice_id, input_method_val)
 
         # Tính một câu AI vào lượt hôm nay của quán: chỉ câu đã qua LLM và ra kết quả ("xác nhận" không có analysis)
         if background_tasks is not None and isinstance(analysis_data, dict) and _is_answered(result):
@@ -246,6 +253,7 @@ from app.ai.mcp.client import (
     normalize_mcp_result
 )
 from app.schemas.agent_schema import AgentConfirmRequest
+from app.ai.core.multi_transaction import draft_key, recheck
 from app.ai.core.party_choice import choice_key
 from app.services.agent_confirm_service import AgentConfirmService
 from app.services.data_lake_service import DataLakeService
@@ -263,6 +271,8 @@ def _keep_choice_source(user_id: int, result: Any, voice_id: Optional[int], inpu
 
 def _is_answered(result: dict) -> bool:
     """AI đã hiểu câu và ra kết quả. Hỏi chọn người trùng tên cũng là đã hiểu (chọn xong không gọi AI lại)."""
+    if result.get("transactions"):
+        return any(_is_answered(part) for part in result["transactions"])
     draft = result.get("mcp_result")
     if not result.get("success"):
         return False
@@ -344,9 +354,20 @@ async def choose_party(
     """
     Chọn đúng khách / nhà cung cấp khi trùng tên (không gọi AI): cùng định dạng kết quả với /agent/messages.
     """
-    result = await transaction_agent.resume_with_party(current_user_id, request.choice_id, request.party_id)
+    result = await transaction_agent.resume_with_party(
+        current_user_id, request.choice_id, request.party_id, request.draft_id
+    )
     if result is None:
         raise HTTPException(status_code=409, detail="Lượt chọn đã hết hạn. Bạn nói hoặc gõ lại câu vừa rồi giúp mình.")
+    return result
+
+
+@router.post("/agent/drafts/{draft_id}/recheck", dependencies=[Depends(require_permission("voice:use"))])
+async def recheck_draft(draft_id: str, current_user_id: int = Depends(get_current_user_id)):
+    """Câu nhiều giao dịch: kiểm tra lại một phiếu bị lỗi (vd thiếu hàng) sau khi lưu phiếu khác. Không gọi AI."""
+    result = await recheck(transaction_agent, current_user_id, draft_id)
+    if result is None:
+        raise HTTPException(status_code=409, detail="Giao dịch này đã hết hạn. Bạn nói hoặc gõ lại giúp mình.")
     return result
 
 
@@ -365,13 +386,16 @@ async def confirm_action(
             "success": False,
             "message": "Phiên xác nhận không hợp lệ"
         }
-    session_key = current_user_id
+    # draft_id chỉ chọn phiếu trong các phiếu của chính người này: khóa luôn gắn user đang đăng nhập
+    draft_id = body.draft_id if body else None
+    session_key = draft_key(current_user_id, draft_id) if draft_id else current_user_id
     pending = SessionStoreService.get_confirmation(session_key)
 
     if not pending:
         return {
             "success": False,
-            "message": "Không có thao tác nào đang chờ xác nhận"
+            "message": "Giao dịch này đã lưu, đã bỏ hoặc hết hạn. Bạn kiểm tra trong sổ rồi nói lại nếu cần."
+            if draft_id else "Không có thao tác nào đang chờ xác nhận"
         }
 
     intent = pending["intent"]
@@ -629,7 +653,8 @@ async def confirm_action(
                     voice_id=voice_id,
                     transaction_id=tx_id,
                     user_id=current_user_id,
-                    status="SUCCESS"
+                    status="SUCCESS",
+                    keep_first=bool(draft_id),
                 )
             except Exception as e:
                 logger.warning(f"Lỗi liên kết voice record: {e}")
@@ -683,6 +708,7 @@ async def confirm_action(
 @router.delete("/agent/pending-action", dependencies=[Depends(require_permission("voice:use"))])
 async def cancel_action(
     session_id: Optional[str] = Query(None),
+    draft_id: Optional[str] = Query(None, pattern=r"^[0-9a-f]{32}$"),
     current_user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db)
 ):
@@ -696,7 +722,9 @@ async def cancel_action(
             "success": False,
             "message": "Phiên xác nhận không hợp lệ"
         }
-    pending = SessionStoreService.pop_confirmation(current_user_id)
+    pending = SessionStoreService.pop_confirmation(
+        draft_key(current_user_id, draft_id) if draft_id else current_user_id
+    )
 
     if pending and pending.get("voice_id"):
         try:
@@ -706,7 +734,8 @@ async def cancel_action(
                 db=db,
                 voice_id=pending["voice_id"],
                 user_id=current_user_id,
-                reason="Người dùng đã hủy bỏ / không đồng ý xác nhận giao dịch"
+                reason="Người dùng đã hủy bỏ / không đồng ý xác nhận giao dịch",
+                unless_saved=bool(draft_id),
             )
         except Exception as e:
             logger.warning(f"Lỗi cập nhật trạng thái hủy bỏ voice record: {e}")

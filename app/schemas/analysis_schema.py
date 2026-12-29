@@ -7,6 +7,10 @@ class AnalysisRequest(BaseModel):
     session_id: Optional[str] = Field(None, description="ID phiên làm việc nếu có")
     voice_id: Optional[int] = Field(None, description="ID bản ghi Voice_Record từ bước STT")
     input_method: Optional[str] = Field(None, description="Phương thức nhập: VOICE hoặc MANUAL")
+    accept_transactions: bool = Field(False, description="App hiểu kết quả nhiều giao dịch trong một câu")
+    draft_id: Optional[str] = Field(
+        None, pattern=r"^[0-9a-f]{32}$", description="Sửa câu của một phiếu trong câu nhiều giao dịch"
+    )
 
 
 class PartyChoiceRequest(BaseModel):
@@ -14,6 +18,9 @@ class PartyChoiceRequest(BaseModel):
 
     choice_id: str = Field(..., max_length=64, description="party_choice.choice_id backend vừa trả")
     party_id: int = Field(..., description="id của người được chọn trong party_choice.options")
+    draft_id: Optional[str] = Field(
+        None, pattern=r"^[0-9a-f]{32}$", description="Phiếu đang hỏi, khi câu có nhiều giao dịch"
+    )
 
 
 class FormDraftRequest(BaseModel):
