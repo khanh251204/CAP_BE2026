@@ -223,6 +223,16 @@ class TransactionPartnerBrief(BaseModel):
     name: Optional[str] = None
 
 
+class SettledDebtItem(BaseModel):
+    """Một khoản nợ được trừ bởi giao dịch thu nợ khách / trả nợ nhà cung cấp"""
+    debt_id: int
+    amount: float = Field(..., description="Số tiền trừ vào khoản nợ này")
+    original_amount: float = Field(..., description="Số nợ ban đầu của khoản")
+    remaining_after: float = Field(..., description="Còn nợ của khoản này ngay sau lần thu / trả")
+    debt_date: Optional[str] = Field(None, description="Ngày phát sinh khoản nợ")
+    description: Optional[str] = Field(None, description="Hàng đã mua nợ, hoặc nội dung lúc ghi nợ")
+
+
 class TransactionResponseItem(BaseModel):
     transaction_id: int
     user_id: int
@@ -247,6 +257,12 @@ class TransactionResponseItem(BaseModel):
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
     details: List[TransactionDetailResponse] = Field(default_factory=list)
+    settled_debts: List[SettledDebtItem] = Field(
+        default_factory=list, description="Chỉ có ở chi tiết giao dịch thu nợ / trả nợ: các khoản nợ đã trừ"
+    )
+    partner_remaining_debt: Optional[float] = Field(
+        None, description="Chỉ có ở chi tiết giao dịch thu nợ / trả nợ: tổng còn nợ với khách / nhà cung cấp tính tới hiện tại"
+    )
     is_closed: bool = Field(False, description="Giao dịch đã nằm trong số liệu của kỳ đã chốt (CLOSED) -> không được sửa / xoá")
     closed_period: Optional[str] = Field(None, description="Nhãn kỳ đã chốt chứa giao dịch, vd 'tháng 10/2026'")
 

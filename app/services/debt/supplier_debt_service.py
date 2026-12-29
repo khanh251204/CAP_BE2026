@@ -260,6 +260,7 @@ class SupplierDebtMixin:
             if debt_id:
                 d = debts_to_pay[0]
                 return {
+                    "transaction_id": new_tx.transaction_id,
                     "payment_id": payments_created[0].payment_id if payments_created else None,
                     "debt_id": d.debt_id,
                     "remaining_debt": float(max(d.remaining_debt, Decimal("0"))),
@@ -270,6 +271,7 @@ class SupplierDebtMixin:
             remaining_final = max(total_remaining - amount_dec, Decimal("0"))
             return {
                 "supplier_id": supplier_id,
+                "transaction_id": new_tx.transaction_id,
                 "payment_id": payments_created[0].payment_id if payments_created else None,
                 "amount_paid": float(amount_dec),
                 "total_remaining_before": float(total_remaining),

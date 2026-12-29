@@ -363,7 +363,7 @@ def _attach_error_message(result: Any) -> None:
 
 def _debt_input_text(payload: dict) -> Optional[str]:
     """
-    Nội dung lưu vào Transaction.input_text của giao dịch ghi nợ:
+    Nội dung lưu vào Transaction.input_text của giao dịch ghi nợ / thu nợ / trả nợ:
     câu gốc người dùng nhập/nói (đầu vào NLP), kèm ghi chú nếu có (vd: ghi bổ sung kỳ đã chốt).
     """
     parts = [str(payload.get(k)).strip() for k in ("input_text", "note") if payload.get(k)]
@@ -776,6 +776,7 @@ async def confirm_action(
         input_data = {
             "account_id": await asyncio.to_thread(_resolve_account_id, db, current_user_id, payload),
             "amount": payload.get("amount") or payload.get("original_amount"),
+            "note": _debt_input_text(payload),
             "input_method": payload.get("input_method", "MANUAL"),
         }
         if payload.get("debt_id"):
@@ -810,7 +811,7 @@ async def confirm_action(
         input_data = {
             "account_id": await asyncio.to_thread(_resolve_account_id, db, current_user_id, payload),
             "amount": payload.get("amount") or payload.get("original_amount"),
-            "note": payload.get("note"),
+            "note": _debt_input_text(payload),
             "input_method": payload.get("input_method", "MANUAL"),
         }
         if payload.get("debt_id"):

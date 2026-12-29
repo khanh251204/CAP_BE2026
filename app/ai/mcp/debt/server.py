@@ -73,6 +73,7 @@ def thu_no_khach_hang(input: ThuNoKhachHangInput, user_id: int) -> ThuNoKhachHan
             amount=input.amount,
             debt_id=input.debt_id,
             customer_id=input.customer_id,
+            note=input.note,
             input_method=getattr(input, "input_method", "MANUAL"),
         )
         return ThuNoKhachHangOutput(**result)
