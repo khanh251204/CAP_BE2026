@@ -31,6 +31,7 @@ class ThuNoKhachHangInput(BaseModel):
     amount: float = Field(..., gt=0, description="Số tiền khách vừa trả")
     debt_id: Optional[int] = Field(None, description="Chỉ truyền khi biết rõ khoản nợ cụ thể cần thu")
     customer_id: Optional[int] = Field(None, description="Chỉ truyền khi thu theo tổng tiền, để hệ thống tự phân bổ FIFO")
+    note: Optional[str] = Field(None, description="Câu người dùng nhập/nói, lưu vào Transaction.input_text")
     input_method: Optional[str] = Field("MANUAL", description="Phương thức nhập theo ERD: 'VOICE' | 'MANUAL'")
 
     def model_post_init(self, __context) -> None:
@@ -50,6 +51,7 @@ class DebtAllocationItem(BaseModel):
 class ThuNoKhachHangOutput(BaseModel):
     # Có mặt ở cả 2 chế độ
     amount_collected: float
+    transaction_id: Optional[int] = None
     # Chế độ đích danh (debt_id) — có giá trị, còn lại None
     debt_id: Optional[int] = None
     remaining_debt: Optional[float] = None
@@ -107,6 +109,7 @@ class ThuNoNhaCungCapInput(BaseModel):
 class ThuNoNhaCungCapOutput(BaseModel):
     # Có mặt ở cả 2 chế độ
     amount_paid: float
+    transaction_id: Optional[int] = None
     payment_id: Optional[int] = None
     # Chế độ đích danh (debt_id) — có giá trị, còn lại None
     debt_id: Optional[int] = None
