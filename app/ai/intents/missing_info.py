@@ -105,8 +105,10 @@ def quantity_was_spoken(text: str, product: Any, unit: Any = None) -> Optional[b
         return None
     if re.search(_NUMBER, t[:idx]):
         return True
+    after = t[idx + len(p):]
+    if re.search(rf"\bsố lượng\s*(?:là\s*)?{_NUMBER}", after):
+        return True  # "nhập nho đỏ giá 30000 đồng, số lượng 30": app ghép khi người dùng điền ô Số lượng
     if not _is_empty(unit):
-        after = t[idx + len(p):]
         if re.search(rf"{_NUMBER}\s*{re.escape(str(unit).lower().strip())}\b", after):
             return True
     return False

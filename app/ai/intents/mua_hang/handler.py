@@ -1,7 +1,12 @@
 import asyncio
 from typing import Any
 
-from app.ai.intents.new_product_draft import new_product_note, prepare_new_product, user_units_hint
+from app.ai.intents.new_product_draft import (
+    ASK_SALE_PRICE_KEY,
+    new_product_note,
+    prepare_new_product,
+    user_units_hint,
+)
 from app.ai.mcp.client import call_mcp_tool, normalize_mcp_result
 from app.configs.database import get_db_session
 from app.models.supplier_model import Supplier
@@ -48,6 +53,49 @@ class MuaHangHandler:
 
     # Bắt buộc: product, quantity, giá nhập, đơn vị. Không lấy giá bán trong danh mục làm giá nhập.
 
+    async def _ask_missing(
+        self,
+        user_id: int,
+        entities: dict[str, Any],
+        intent: str,
+        val_result: dict,
+        business_type: str | None = None,
+    ) -> dict:
+        """
+        Chưa nói giá nhập (giọng nói / gõ câu): tra danh mục luôn. Sản phẩm MỚI thì hỏi giá nhập và giá bán
+        trong một lần; sản phẩm đã có thì chỉ hỏi phần còn thiếu.
+        """
+        missing = val_result["missing_fields"]
+        ask = {
+            "success": False,
+            "status": "need_information",
+            "intent": intent,
+            "missing_fields": missing,
+            "message": val_result["message"],
+        }
+        product_name = entities.get("product")
+        if not product_name or "price" not in missing or not entities.get(ASK_SALE_PRICE_KEY):
+            return ask
+        stock_result = normalize_mcp_result(await call_mcp_tool(
+            "check_stock",
+            {"payload": {"product_name": product_name}, "user_id": user_id}
+        ))
+        if stock_result.get("status") != "product_not_found":
+            return ask
+        response = prepare_new_product(
+            FLOW_PURCHASE, intent, user_id, product_name, entities,
+            business_type or stock_result.get("business_type"),
+        ).get("response")
+        if not response:
+            return ask
+        if response.get("status") == "need_information" and "quantity" in missing:
+            response = {
+                **response,
+                "missing_fields": ["quantity", *response["missing_fields"]],
+                "message": f"Bạn chưa nói số lượng. {response['message']}",
+            }
+        return response
+
     async def handle(
         self,
         user_id: int,
@@ -61,13 +109,7 @@ class MuaHangHandler:
         # 1. Validate
         val_result = validate(entities)
         if not val_result["success"]:
-            return {
-                "success": False,
-                "status": "need_information",
-                "intent": intent,
-                "missing_fields": val_result["missing_fields"],
-                "message": val_result["message"]
-            }
+            return await self._ask_missing(user_id, entities, intent, val_result, business_type)
 
         # Số lượng nhập phải > 0
         try:

@@ -7,6 +7,7 @@ from typing import Any, Optional
 from app.ai.core.router import IntentRouter
 from app.services.ai_feature_service import UserAIConfig, get_user_ai_config, locked_intent_message
 from app.services.ai_usage_service import check_blocked
+from app.ai.intents.new_product_draft import ASK_SALE_PRICE_KEY, mark_import_unit_price, split_import_sale_price
 from app.ai.intents.missing_info import (
     clean_entities_for_intent,
     drop_unspoken_quantity,
@@ -142,6 +143,11 @@ class Agent:
                 # Dự phòng nếu self.rag là phiên bản quá cũ chưa có hàm normalize
                 pass
 
+        # Câu nhập hàng có cả giá bán: tách ra trước khi gửi LLM, gắn lại sau để tạo sản phẩm mới
+        input_to_model, sale_price = split_import_sale_price(input_to_model)
+        if sale_price is not None:
+            input_to_model = mark_import_unit_price(input_to_model, sale_price)
+
         # 3. LLM Analysis (truyền system_prompt rút gọn theo gói của user nếu có giới hạn)
         pruned_prompt = ai_config.build_system_prompt()
         if pruned_prompt is not None and "system_prompt" in inspect.signature(self.llm.analyze_transaction).parameters:
@@ -157,6 +163,12 @@ class Agent:
                 input_to_model,
                 knowledge
             )
+
+        if isinstance(analysis, dict) and analysis.get("intent") in ("mua_hang", "nhap_hang"):
+            ents = {**(analysis.get("entities") or {}), ASK_SALE_PRICE_KEY: True}
+            if sale_price is not None:
+                ents["sale_price"] = sale_price
+            analysis = {**analysis, "entities": ents}
 
         return await self._handle_analysis(user_id, text, input_to_model, analysis, ai_config=ai_config)
 
@@ -300,10 +312,12 @@ class Agent:
                 "message": locked_intent_message(intent, cfg.plan_code),
             }
 
-        # 5. LLM Error (thiếu field) — intent lạ được xử lý ở bước 6
+        # 5. LLM Error (thiếu field) — intent lạ được xử lý ở bước 6.
+        # Nhập hàng đã rõ sản phẩm: để handler tra danh mục rồi hỏi một lần đủ giá nhập + giá bán nếu là hàng mới
+        ask_in_handler = intent in ("mua_hang", "nhap_hang") and bool(entities.get("product"))
         missing_info = (
             self._missing_info(intent, entities, analysis)
-            if analysis.get("status") == "error" and self.router.get_handler(intent)
+            if analysis.get("status") == "error" and self.router.get_handler(intent) and not ask_in_handler
             else None
         )
         if missing_info:
