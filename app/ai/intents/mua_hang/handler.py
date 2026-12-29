@@ -66,13 +66,7 @@ class MuaHangHandler:
         # 1. Validate
         val_result = validate(entities)
         if not val_result["success"]:
-            return {
-                "success": False,
-                "status": "need_information",
-                "intent": intent,
-                "missing_fields": val_result["missing_fields"],
-                "message": val_result["message"]
-            }
+            return await self._ask_missing(user_id, entities, intent, val_result, business_type)
 
         # Số lượng nhập phải > 0
         try:
@@ -293,6 +287,57 @@ class MuaHangHandler:
                 f"{debt_info}{new_note}{'.' if is_new_supplier else ' không?'}"
             )
         }
+
+    async def _ask_missing(
+        self,
+        user_id: int,
+        entities: dict[str, Any],
+        intent: str,
+        val_result: dict,
+        business_type: str | None = None,
+    ) -> dict:
+        """
+        Câu hỏi khi thiếu thông tin. Nhập bằng giọng nói / câu chữ mà chưa nói giá nhập: tra danh mục luôn,
+        sản phẩm MỚI thì hỏi cả giá nhập lẫn giá bán trong một lần; sản phẩm đã có thì chỉ hỏi phần còn thiếu.
+        """
+        missing = val_result["missing_fields"]
+        ask = {
+            "success": False,
+            "status": "need_information",
+            "intent": intent,
+            "missing_fields": missing,
+            "message": val_result["message"],
+        }
+        product_name = entities.get("product")
+        if not product_name or "price" not in missing or not entities.get(ASK_SALE_PRICE_KEY):
+            return ask
+
+        stock_payload: dict[str, Any] = {"product_name": product_name}
+        if entities.get("product_id"):
+            stock_payload["product_id"] = entities["product_id"]
+        stock_result = normalize_mcp_result(await call_mcp_tool(
+            "check_stock",
+            {"payload": stock_payload, "user_id": user_id}
+        ))
+        if stock_result.get("status") != "product_not_found":
+            return ask
+
+        queue = entities.get(SALE_PRICES_KEY) or []
+        if queue and entities.get("sale_price") is None:
+            entities = {**entities, "sale_price": queue[0]}
+        response = prepare_new_product(
+            FLOW_PURCHASE, intent, user_id, product_name, entities,
+            business_type or stock_result.get("business_type"),
+        ).get("response")
+        if not response:
+            return ask
+        if response.get("status") == "need_information" and "quantity" in missing:
+            response = {
+                **response,
+                "missing_fields": ["quantity", *response["missing_fields"]],
+                "message": f"Bạn chưa nói số lượng. {response['message']}",
+            }
+        return response
 
     async def _handle_multi_items(
         self,

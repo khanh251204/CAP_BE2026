@@ -6,7 +6,13 @@ from functools import lru_cache
 from typing import Any, Optional
 
 from app.ai.core.router import IntentRouter
-from app.ai.intents.new_product_draft import ASK_SALE_PRICE_KEY, SALE_PRICES_KEY, split_sale_price_phrases
+from app.ai.intents.new_product_draft import (
+    ASK_SALE_PRICE_KEY,
+    SALE_PRICES_KEY,
+    mark_import_unit_price,
+    split_import_sale_price,
+    split_sale_price_phrases,
+)
 from app.services.ai_feature_service import UserAIConfig, get_user_ai_config, locked_intent_message
 from app.services.ai_usage_service import check_blocked
 from app.ai.intents.missing_info import (
@@ -77,6 +83,9 @@ class Agent:
           handler có câu nhắc cụ thể hơn.
         Không bao giờ trả nguyên câu LLM tự viết (có thể là tiếng Anh: "Missing required field: price").
         """
+        # Nhập hàng đã rõ sản phẩm: để handler tra danh mục rồi hỏi một lần đủ giá nhập + giá bán nếu là hàng mới
+        if intent in ("mua_hang", "nhap_hang") and entities.get("product") and not entities.get("items"):
+            return None
         llm_missing = analysis.get("missing_fields") or []
         handler = self.router.get_handler(intent)
         try:
@@ -169,6 +178,11 @@ class Agent:
             except AttributeError:
                 # Dự phòng nếu self.rag là phiên bản quá cũ chưa có hàm normalize
                 pass
+        # Người dùng nói luôn giá bán ("... giá 30 nghìn, giá bán 50 nghìn"): sau chuẩn hoá mới ra "50000 đồng"
+        if not sale_prices:
+            input_to_model, sale_prices = split_import_sale_price(input_to_model)
+        if len(sale_prices) == 1:
+            input_to_model = mark_import_unit_price(input_to_model, sale_prices[0])
         t = _mark("normalize_ms", t)
         db_before_llm = dict(db_stats)
 

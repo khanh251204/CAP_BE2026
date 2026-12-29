@@ -53,6 +53,32 @@ def split_sale_price_phrases(text: str) -> Tuple[str, List[float]]:
     return (cleaned if prices else (text or "")), prices
 
 
+def split_import_sale_price(text: str) -> Tuple[str, List[float]]:
+    """
+    Câu NHẬP hàng có nói cả giá bán ("nhập 30 kg nho giá 30000 đồng giá bán 50000 đồng"): tách giá bán ra.
+    Câu bán hàng / thêm sản phẩm / sửa giá thì giữ nguyên, vì ở đó "giá bán" là giá chính.
+    """
+    rest, prices = split_sale_price_phrases(text)
+    if prices and re.search(r"\b(?:nhập|mua)\b", rest, re.IGNORECASE) and not re.search(r"\bbán\b", rest, re.IGNORECASE):
+        return rest, prices
+    return text, []
+
+
+_IMPORT_PRICE = re.compile(r"(?<!đơn )\bgiá(?:\s+nhập)?\s+(\d[\d.,]*)(?=\s*đồng\b)", re.IGNORECASE)
+
+
+def mark_import_unit_price(text: str, sale_price: float) -> str:
+    """
+    Đã có giá bán của một đơn vị thì "giá (nhập) 30000 đồng" cũng là của một đơn vị: đổi thành "đơn giá 30000 đồng"
+    để không bị hiểu là tổng tiền cả lô. Số lớn hơn giá bán thì giữ nguyên (nhiều khả năng là tổng tiền).
+    """
+    def _mark(m: "re.Match[str]") -> str:
+        value = float(re.sub(r"[^0-9]", "", m.group(1)) or 0)
+        return f"đơn giá {m.group(1)}" if 0 < value <= sale_price else m.group(0)
+
+    return _IMPORT_PRICE.sub(_mark, text or "")
+
+
 def _positive(value: Any) -> bool:
     try:
         return float(value) > 0
