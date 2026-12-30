@@ -13,7 +13,7 @@ from fastapi import APIRouter, BackgroundTasks, UploadFile, File, HTTPException,
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app.configs.database import get_db
+from app.configs.database import SessionLocal, get_db
 from app.configs.jwt import get_current_user_id, require_permission
 
 from app.services.audio import (
@@ -27,6 +27,7 @@ from app.services.audio import (
 from app.services.ai_feature_service import get_user_ai_config
 from app.services.ai_usage_service import check_blocked
 from app.services.gemini_service import gemini_service
+from app.services.legal_service import VOICE_CONSENT_REQUIRED, has_voice_consent, require_voice_consent, require_voice_consent_cached
 from app.services.local_whisper_service import local_whisper_service
 from app.services.system_log_service import log_event
 from app.services.websocket_manager import authenticate_websocket_user
@@ -330,7 +331,7 @@ def require_active_plan(user_id: int = Depends(get_current_user_id)) -> None:
 @router.post(
     "/speech/transcriptions",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_permission("voice:use")), Depends(require_active_plan)],
+    dependencies=[Depends(require_permission("voice:use")), Depends(require_voice_consent), Depends(require_active_plan)],
 )
 async def create_transcription(
     background_tasks: BackgroundTasks,
@@ -361,7 +362,7 @@ async def create_transcription(
 
 @router.post(
     "/speech/transcriptions/partial",
-    dependencies=[Depends(require_permission("voice:use")), Depends(require_active_plan)],
+    dependencies=[Depends(require_permission("voice:use")), Depends(require_voice_consent_cached), Depends(require_active_plan)],
 )
 async def create_partial_transcription(file: UploadFile = File(...)):
     """
@@ -398,6 +399,11 @@ async def create_partial_transcription(file: UploadFile = File(...)):
         return {"success": False, "text": ""}
 
 
+def _voice_consented(user_id: int) -> bool:
+    with SessionLocal() as db:
+        return has_voice_consent(db, user_id)
+
+
 @router.websocket("/speech/ws/transcriptions")
 async def live_transcription_ws(
     websocket: WebSocket,
@@ -424,6 +430,13 @@ async def live_transcription_ws(
     blocked = await asyncio.to_thread(lambda: check_blocked(get_user_ai_config(user_id)))
     if blocked:
         await websocket.send_text(json.dumps({"event": "ERROR", "message": blocked[1]}, ensure_ascii=False))
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+    if not await asyncio.to_thread(_voice_consented, user_id):
+        await websocket.send_text(json.dumps({
+            "event": "ERROR", "code": VOICE_CONSENT_REQUIRED,
+            "message": "Bạn chưa đồng ý điều khoản dữ liệu giọng nói. Mở Cài đặt, Quyền riêng tư để xem và chọn.",
+        }, ensure_ascii=False))
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
     info = local_whisper_service.get_active_info()

@@ -96,7 +96,8 @@ class AdminVoiceRepository:
         confidence_min: Optional[float] = None,
         confidence_max: Optional[float] = None,
         from_date: Optional[datetime] = None,
-        to_date: Optional[datetime] = None
+        to_date: Optional[datetime] = None,
+        condition=None,
     ) -> Tuple[List[Tuple[VoiceRecord, Optional[User], Optional[Transaction], Optional[str]]], int]:
         """
         Lấy danh sách bản ghi voice processing bằng truy vấn database tối ưu với SQL JOIN và Pagination.
@@ -131,6 +132,9 @@ class AdminVoiceRepository:
             from_date=from_date,
             to_date=to_date,
         )
+
+        if condition is not None:
+            filters.append(condition)
 
         # 4. Filter status
         if status and status.strip():

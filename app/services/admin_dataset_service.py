@@ -22,6 +22,7 @@ from app.repositories.admin_voice_repository import AdminVoiceRepository
 from app.services.data_lake_service import DataLakeService
 from app.services.admin_voice_ai_service import AdminVoiceAiService
 from app.services.cloudinary_service import delete_voice_audio_by_url
+from app.services.legal_service import training_filter
 from app.utils.region_helper import (
     build_user_region_contact,
     canonical_province,
@@ -571,6 +572,7 @@ class AdminDatasetService:
         from_date: Optional[datetime] = None,
         to_date: Optional[datetime] = None,
         limit: int = 2000,
+        consented_only: bool = True,
     ) -> List[VoiceRecord]:
         if from_date and to_date and from_date > to_date:
             raise HTTPException(
@@ -601,6 +603,11 @@ class AdminDatasetService:
             query = query.filter(VoiceRecord.created_at >= from_date)
         if to_date:
             query = query.filter(VoiceRecord.created_at <= to_date)
+
+        # Chỉ xuất bản ghi của người đã đồng ý cho huấn luyện AI
+        allowed = training_filter(db) if consented_only else None
+        if allowed is not None:
+            query = query.filter(allowed)
 
         return query.order_by(VoiceRecord.created_at.desc()).limit(limit).all()
 
@@ -1196,6 +1203,10 @@ class AdminDatasetService:
         if to_date:
             base_q = base_q.filter(VoiceRecord.created_at <= to_date)
 
+        allowed = training_filter(db)
+        if allowed is not None:
+            base_q = base_q.filter(allowed)
+
         total_records = base_q.with_entities(func.count(VoiceRecord.voice_id)).scalar() or 0
         audio_records = (
             base_q.filter(VoiceRecord.audio_path.isnot(None), VoiceRecord.audio_path != "")
@@ -1274,6 +1285,7 @@ class AdminDatasetService:
             db=db,
             page=1,
             limit=max(payload.limit, 2000),
+            condition=training_filter(db),
         )
 
         exported_items: List[Dict[str, Any]] = []
@@ -1463,6 +1475,7 @@ class AdminDatasetService:
                 from_date=payload.from_date,
                 to_date=payload.to_date,
                 limit=5000,
+                consented_only=False,  # chỉ gán nhãn phiên bản, không xuất dữ liệu ra ngoài
             )
             target_ids = [int(r.voice_id) for r in records]
 

@@ -65,6 +65,7 @@ __all__ = [
 ]
 from app.models.user_lock_history_model import UserLockHistory
 from app.models.feedback_model import Feedback  # noqa: E402,F401
+from app.models.legal_document_model import LegalConsent, LegalDocument  # noqa: E402,F401
 
 # Ghi vết (Audit Log) mọi thay đổi giao dịch: gắn sự kiện ORM sau khi mọi model đã nạp
 from app.services.audit_service import register_audit_listeners  # noqa: E402

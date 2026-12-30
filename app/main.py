@@ -59,6 +59,7 @@ from app.routes.admin_closing_route import router as admin_closing_router
 from app.routes.admin_audit_route import router as admin_audit_router
 from app.routes.admin_ai_feature_route import router as admin_ai_feature_router
 from app.routes.mobile_theme_route import mobile_theme_router, router as admin_mobile_theme_router
+from app.routes.legal_route import legal_router, router as admin_legal_router
 from app.routes.admin_email_route import router as admin_email_router
 from app.routes.feedback_route import feedback_router, router as admin_feedback_router
 
@@ -241,6 +242,7 @@ CORE_ROUTERS = [
     closing_router,
     stt_router,
     mobile_theme_router,
+    legal_router,
     feedback_router,
 ]
 
@@ -267,6 +269,7 @@ ADMIN_ROUTERS = [
     admin_audit_router,
     admin_ai_feature_router,
     admin_mobile_theme_router,
+    admin_legal_router,
     admin_email_router,
     admin_feedback_router,
 ]
