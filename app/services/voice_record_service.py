@@ -141,7 +141,7 @@ def mark_voice_record_rejected(
 
 def create_live_voice_record(user_id: int, transcript: str) -> Optional[int]:
     """
-    Bản web thu trực tiếp qua WebSocket không có bước STT HTTP nên không có Voice_Record (không có audio).
+    Bản web thu trực tiếp qua WebSocket không có bước STT HTTP nên chưa có Voice_Record (âm thanh gắn sau, qua voice_upload_queue).
     Tạo bản ghi từ câu đã nghe để phiên vẫn được theo dõi (trạng thái, thời gian, Data Lake). Lỗi thì trả None, không chặn luồng chính.
     """
     try:
@@ -247,6 +247,13 @@ def apply_agent_result(
                 db_session.commit()
     except Exception as ex:
         logger.warning(f"Lỗi cập nhật VoiceRecord analysis: {ex}")
+
+
+def voice_record_exists(voice_id: int) -> bool:
+    from app.configs.database import SessionLocal
+
+    with SessionLocal() as db:
+        return db.query(VoiceRecord.voice_id).filter(VoiceRecord.voice_id == voice_id).first() is not None
 
 
 def set_voice_record_audio_path(voice_id: int, audio_url: str) -> None:

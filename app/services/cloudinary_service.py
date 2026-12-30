@@ -95,7 +95,8 @@ def upload_voice_audio(
         file_obj,
         resource_type="auto",
         folder=folder,
-        overwrite=True
+        overwrite=True,
+        timeout=60,  # mạng treo thì báo lỗi để hàng đợi thử lại
     )
 
     return {

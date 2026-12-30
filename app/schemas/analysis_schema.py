@@ -7,6 +7,9 @@ class AnalysisRequest(BaseModel):
     session_id: Optional[str] = Field(None, description="ID phiên làm việc nếu có")
     voice_id: Optional[int] = Field(None, description="ID bản ghi Voice_Record từ bước STT")
     input_method: Optional[str] = Field(None, description="Phương thức nhập: VOICE hoặc MANUAL")
+    audio_ids: Optional[List[str]] = Field(
+        None, description="Mã âm thanh (audio_id) các đoạn nói trực tiếp của câu này, đúng thứ tự"
+    )
     client_timing: Optional[Dict[str, float]] = Field(
         None,
         description="Thời gian đo ở app (ms): start_ms, ws_connect_ms, mic_ms, stop_to_text_ms, stt_roundtrip_ms...",

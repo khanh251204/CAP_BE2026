@@ -13,6 +13,8 @@ services:
       - ENVIRONMENT=${ENVIRONMENT:-production}
       - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000,http://localhost:5173}
       - REDIS_URL=${REDIS_URL:-}
+      # Ghi âm chờ tải lên Cloudinary: để trong volume, dựng lại container không mất
+      - VOICE_QUEUE_DIR=/app/data_lake/voice_queue
     volumes:
       - app_logs:/app/logs
       - app_data_lake:/app/data_lake

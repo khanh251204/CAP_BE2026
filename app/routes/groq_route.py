@@ -145,6 +145,9 @@ async def voice_transaction(
             new_live_voice_id = await live_record_task
             if new_live_voice_id:
                 request.voice_id = new_live_voice_id  # từ đây đi như luồng có file ghi âm (lưu bản nháp, gắn giao dịch khi xác nhận)
+                if request.audio_ids:
+                    from app.services.voice_upload_queue import attach_live_clips
+                    await asyncio.to_thread(attach_live_clips, current_user_id, request.audio_ids, new_live_voice_id)
 
         input_method_val = "VOICE" if is_voice else "MANUAL"
 

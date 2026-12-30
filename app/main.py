@@ -25,6 +25,7 @@ from app.services.inactivity_reminder_service import InactivityReminderScheduler
 from app.services.debt_reminder_service import DebtReminderScheduler
 from app.services.ai_subscription_email_service import AiSubscriptionReminderScheduler
 from app.services.voice_record_service import PendingVoiceCleanupScheduler
+from app.services.voice_upload_queue import VoiceUploadWorker
 
 # Core routers
 from app.api.stt import router as stt_router
@@ -140,6 +141,12 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.error(f"[PendingVoiceCleanupScheduler] Start error: {e}")
 
+    # 7c. Tải ghi âm đang chờ lên Cloudinary (gồm cả file còn lại từ lần chạy trước)
+    try:
+        VoiceUploadWorker.start()
+    except Exception as e:
+        logger.error(f"[VoiceQueue] Start error: {e}")
+
     # 8. Nạp sẵn model STT để câu nói đầu tiên không phải chờ
     try:
         from app.services.local_whisper_service import local_whisper_service
@@ -183,6 +190,8 @@ async def lifespan(app: FastAPI):
         PendingVoiceCleanupScheduler.stop()
     except Exception:
         pass
+
+    VoiceUploadWorker.stop()
 
 
 app = FastAPI(

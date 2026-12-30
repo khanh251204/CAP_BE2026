@@ -5,7 +5,7 @@ Bản nháp cho VoiceCash v1.2. Chưa được luật sư duyệt. Chỗ trong n
 ## Tóm tắt
 
 - Khi bạn bấm ghi âm, VoiceCash dùng giọng nói để ghi sổ cho bạn.
-- Trên điện thoại, bản ghi âm được lưu lại. Trên web, khi bạn nói trực tiếp, chỉ câu chữ được lưu.
+- Bản ghi âm và câu chữ được lưu lại, cả trên điện thoại và trên web.
 - Dùng giọng nói để huấn luyện AI là lựa chọn riêng, mặc định tắt. Bạn không bật thì vẫn ghi sổ bằng giọng nói bình thường.
 - Bạn có thể đổi ý, xin bản sao hoặc yêu cầu xóa bất cứ lúc nào.
 
@@ -36,7 +36,7 @@ Hai mục được hỏi riêng. Không chọn hoặc bỏ qua được hiểu l
 |---|---|---|
 | Chuyển giọng nói thành chữ | Máy chủ VoiceCash | Bản ghi âm |
 | Tách giao dịch từ câu chữ | Mô hình AI của VoiceCash trên máy chủ thuê; khi máy chủ này gián đoạn thì dùng Groq (Mỹ) | Câu chữ, không gửi bản ghi âm |
-| Lưu bản ghi âm | Cloudinary | Bản ghi âm từ điện thoại |
+| Lưu bản ghi âm | Cloudinary | Bản ghi âm từ điện thoại và web |
 | Lưu câu chữ và giao dịch | TiDB Cloud, vùng Singapore | Câu chữ, giao dịch |
 
 Các dịch vụ trên có thể đặt máy chủ ngoài Việt Nam, nên dữ liệu của bạn có thể được chuyển ra nước ngoài. Khi đổi hoặc thêm bên nhận dữ liệu, VoiceCash cập nhật điều khoản này và hỏi lại bạn.

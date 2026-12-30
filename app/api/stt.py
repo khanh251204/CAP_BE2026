@@ -8,7 +8,7 @@ from typing import Literal, Optional
 
 import numpy as np
 import webrtcvad
-from fastapi import APIRouter, BackgroundTasks, UploadFile, File, HTTPException, Query, WebSocket, WebSocketDisconnect, status, Depends
+from fastapi import APIRouter, UploadFile, File, HTTPException, Query, WebSocket, WebSocketDisconnect, status, Depends
 # pyrefly: ignore [missing-import]
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
@@ -29,6 +29,7 @@ from app.services.ai_usage_service import check_blocked
 from app.services.gemini_service import gemini_service
 from app.services.legal_service import VOICE_CONSENT_REQUIRED, has_voice_consent, require_voice_consent, require_voice_consent_cached
 from app.services.local_whisper_service import local_whisper_service
+from app.services import voice_upload_queue
 from app.services.system_log_service import log_event
 from app.services.websocket_manager import authenticate_websocket_user
 
@@ -46,7 +47,6 @@ async def _run_stt_pipeline(
     service_name: str,
     user_id: Optional[int] = None,
     db: Optional[Session] = None,
-    background_tasks: Optional[BackgroundTasks] = None,
 ):
     """
     Quy trình tiền xử lý và chuyển giọng nói thành văn bản dùng chung:
@@ -171,22 +171,8 @@ async def _run_stt_pipeline(
             except Exception as dbe:
                 logger.warning(f"Lỗi khi lưu Voice_Record: {dbe}")
 
-        # 5. Đẩy upload Cloudinary sang background task để không chặn response STT
-        def _bg_upload_audio(audio_bytes: bytes, orig_name: str, v_id: Optional[int]):
-            try:
-                from app.services.cloudinary_service import upload_voice_audio
-                c_res = upload_voice_audio(audio_bytes, orig_name)
-                uploaded_url = c_res.get("secure_url") or c_res.get("url")
-                if uploaded_url and v_id is not None:
-                    from app.services.voice_record_service import set_voice_record_audio_path
-                    set_voice_record_audio_path(v_id, uploaded_url)
-            except Exception as ce:
-                logger.warning(f"Lỗi khi upload Cloudinary nền cho STT: {ce}")
-
-        if background_tasks is not None:
-            background_tasks.add_task(_bg_upload_audio, content, filename, voice_id)
-        else:
-            asyncio.create_task(asyncio.to_thread(_bg_upload_audio, content, filename, voice_id))
+        # 5. Xếp ghi âm vào hàng đợi trên ổ đĩa; tải lên Cloudinary chạy nền, lỗi thì tự thử lại
+        await asyncio.to_thread(voice_upload_queue.enqueue, content, filename, voice_id)
 
         return {
             "success": True,
@@ -334,7 +320,6 @@ def require_active_plan(user_id: int = Depends(get_current_user_id)) -> None:
     dependencies=[Depends(require_permission("voice:use")), Depends(require_voice_consent), Depends(require_active_plan)],
 )
 async def create_transcription(
-    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     provider: Literal["groq", "local_whisper", "zipformer", "gemini"] = Query(
         "local_whisper",
@@ -346,7 +331,7 @@ async def create_transcription(
     """
     Tạo bản chép lời (transcription) từ file âm thanh (.m4a, .wav, .mp3, .webm, .aac, .ogg).
     Chạy qua Audio Preprocessing Pipeline (Adaptive Decode -> Quality Check -> Denoise/VAD -> Optional SV)
-    trước khi gửi sang dịch vụ STT, tự động upload Cloudinary nền và lưu Voice_Record.
+    trước khi gửi sang dịch vụ STT, lưu Voice_Record và xếp file vào hàng đợi tải lên Cloudinary.
     Bắt buộc đăng nhập.
     """
     service, label = STT_PROVIDERS[provider]
@@ -356,7 +341,6 @@ async def create_transcription(
         label,
         user_id=user_id,
         db=db,
-        background_tasks=background_tasks,
     )
 
 
@@ -497,10 +481,15 @@ async def live_transcription_ws(
                     )
                 )
         else:
+            # Giữ tạm âm thanh của câu; app gửi lại audio_id khi phân tích thì mới gắn vào bản ghi
+            audio_id = None
+            if text and text.strip():
+                audio_id = await asyncio.to_thread(voice_upload_queue.save_live_clip, user_id, bytes(pcm_buffer))
             await websocket.send_text(
                 json.dumps(
                     {
                         "event": "FINAL",
+                        "audio_id": audio_id,
                         "text": text,
                         "latency_ms": lat_ms,
                         "duration_sec": dur_sec,
