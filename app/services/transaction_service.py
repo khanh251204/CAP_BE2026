@@ -35,6 +35,7 @@ from app.repositories.product_repository import (
     create_product
 )
 from app.schemas.transaction_schema import TransactionCreateRequest
+from app.services.debt.debt_split import get_debt_split
 from app.services.debt.settled_debts import get_settled_debts
 
 logger = logging.getLogger(__name__)
@@ -1226,6 +1227,7 @@ class TransactionService:
             "details": details,
             "materials_used": materials_used,
             **get_settled_debts(db, user_id, transaction, item_intent_name),
+            **get_debt_split(db, user_id, transaction),
             "is_closed": closed is not None,
             "closed_period": period_label(closed) if closed else None,
         }

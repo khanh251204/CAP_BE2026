@@ -263,6 +263,8 @@ class TransactionResponseItem(BaseModel):
     partner_remaining_debt: Optional[float] = Field(
         None, description="Chỉ có ở chi tiết giao dịch thu nợ / trả nợ: tổng còn nợ với khách / nhà cung cấp tính tới hiện tại"
     )
+    paid_amount: Optional[float] = Field(None, description="Chỉ có ở chi tiết đơn ghi nợ: đã trả tới hiện tại")
+    remaining_debt: Optional[float] = Field(None, description="Chỉ có ở chi tiết đơn ghi nợ: còn nợ tới hiện tại")
     is_closed: bool = Field(False, description="Giao dịch đã nằm trong số liệu của kỳ đã chốt (CLOSED) -> không được sửa / xoá")
     closed_period: Optional[str] = Field(None, description="Nhãn kỳ đã chốt chứa giao dịch, vd 'tháng 10/2026'")
 
