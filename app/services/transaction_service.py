@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 import unicodedata
 from typing import Optional, Dict, Any, List
 
+from app.services.debt.debt_split import get_debt_split
 from app.services.system_log_service import log_event
 from app.services.store_member_service import recorded_by
 
@@ -1213,6 +1214,7 @@ class TransactionService:
             "details": details,
             "materials_used": materials_used,
             "recorded_by": recorded_by(db, user_id, [transaction.transaction_id]).get(transaction.transaction_id),
+            **get_debt_split(db, user_id, transaction),
             "is_closed": closed is not None,
             "closed_period": period_label(closed) if closed else None,
         }

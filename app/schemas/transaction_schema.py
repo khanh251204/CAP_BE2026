@@ -248,6 +248,8 @@ class TransactionResponseItem(BaseModel):
     updated_at: Optional[str] = None
     details: List[TransactionDetailResponse] = Field(default_factory=list)
     recorded_by: Optional[str] = Field(None, description="Tên nhân viên đã ghi; null nếu chủ tự ghi hoặc không có vết")
+    paid_amount: Optional[float] = Field(None, description="Chỉ có ở chi tiết đơn ghi nợ: đã trả tới hiện tại")
+    remaining_debt: Optional[float] = Field(None, description="Chỉ có ở chi tiết đơn ghi nợ: còn nợ tới hiện tại")
     is_closed: bool = Field(False, description="Giao dịch thuộc kỳ đã chốt sổ (CLOSED) -> không được sửa / xoá")
     closed_period: Optional[str] = Field(None, description="Nhãn kỳ đã chốt chứa giao dịch, vd 'tháng 10/2026'")
 
