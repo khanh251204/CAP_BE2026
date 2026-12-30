@@ -58,8 +58,8 @@ INTENT_RULES = """
        "Ghi nợ anh Sơn 4 chai dầu ăn" -> đều là `ban_hang`.
      * Chỉ ghi nợ một số tiền, không kèm số lượng hàng -> `khach_ghi_no`. VD: "Ghi nợ anh Phúc 350k", "Chị Lan nợ 500 nghìn".
    - `chi_phi` vs `tra_no_nha_cung_cap`: "thanh toán", "đóng", "trả", "chi" + một khoản chi
-     (tiền điện, nước, internet, mặt bằng, lương, vận chuyển, rác...) -> `chi_phi`.
-     VD: "Thanh toán tiền điện 1 triệu", "Đóng tiền nước 200k", "Trả lương bảo vệ 4 triệu" -> `chi_phi`.
+     (tiền điện, nước, internet, mặt bằng, chỗ bán, sạp chợ, lương, vận chuyển, rác...) -> `chi_phi`.
+     VD: "Thanh toán tiền điện 1 triệu", "Đóng tiền chỗ bán 100k", "Trả lương bảo vệ 4 triệu" -> `chi_phi`.
      Chỉ khi trả cho NHÀ CUNG CẤP / trả nợ tiền hàng -> `tra_no_nha_cung_cap`. KHÔNG có "nợ" và KHÔNG nêu nhà cung cấp
      (bốc xếp, thuê xe, quảng cáo, phí ngân hàng, sửa máy, xăng xe...) -> luôn là `chi_phi`.
    - `chi_phi` vs `mua_hang`: "Chi"/"Bỏ ra" + mua/lấy NGUYÊN LIỆU, hàng hóa để bán/sản xuất -> `mua_hang`.

@@ -30,6 +30,7 @@ from app.services.session_store_service import SessionStoreService
 from app.services.sales_policy import (
     resolve_amount_paid,
     resolve_credit_sale_intent,
+    resolve_operating_cost_intent,
     resolve_payment,
     resolve_total_price,
 )
@@ -336,6 +337,12 @@ class Agent:
         if signed != entities:
             entities = signed
             analysis = {**analysis, "entities": entities}
+        # "Đóng tiền chỗ bán 100k" bị hiểu thành trả nợ nhà cung cấp -> chi phí
+        if not structured:
+            fixed_intent, entities = resolve_operating_cost_intent(intent, entities, input_to_model)
+            if fixed_intent != intent:
+                analysis = {**analysis, "intent": fixed_intent, "entities": entities, "llm_intent": intent}
+                intent = fixed_intent
         # LLM bỏ trống số tiền ở nghiệp vụ chỉ có tiền (thu / trả / ghi nợ, chi phí): lấy số duy nhất trong câu.
         # Chạy trước bước 5 để không hỏi lại số tiền người dùng đã nói. Số âm giữ nguyên dấu để handler cảnh báo.
         filled = entities if structured else fill_missing_amount(intent, entities, input_to_model)

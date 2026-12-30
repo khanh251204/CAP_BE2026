@@ -92,7 +92,7 @@ DISAMBIGUATION_RULES: Tuple[Tuple[str, FrozenSet[str], str], ...] = (
         "all",
         frozenset({"chi_phi", "tra_no_nha_cung_cap"}),
         '   - `chi_phi` vs `tra_no_nha_cung_cap`: "thanh toán", "đóng", "trả", "chi" + khoản chi vận hành '
-        '(điện, nước, mặt bằng, lương, vận chuyển, bốc xếp...) mà KHÔNG có "nợ" và KHÔNG nêu NCC -> `chi_phi`. '
+        '(điện, nước, mặt bằng, chỗ bán, sạp chợ, lương, vận chuyển, bốc xếp...) mà KHÔNG có "nợ" và KHÔNG nêu NCC -> `chi_phi`. '
         'Chỉ khi trả nợ cho NHÀ CUNG CẤP -> `tra_no_nha_cung_cap`.',
     ),
     (
