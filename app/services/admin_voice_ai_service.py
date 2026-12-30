@@ -330,7 +330,7 @@ class AdminVoiceAiService:
         # 8. Processing Metadata
         from app.services.admin_voice_service import AdminVoiceService
         proc_status = (record.status or llm_data.get("status") or "SUCCESS").lower()
-        proc_time_ms = cls._normalize_processing_time_ms(record.processing_time)
+        proc_time_ms = AdminVoiceService.total_time_ms(record, llm_data)
         timing_info = AdminVoiceService.extract_pipeline_timing(record, llm_data)
         ai_meta = llm_data.get("_ai_metadata") if isinstance(llm_data.get("_ai_metadata"), dict) else {}
         provider = llm_data.get("provider") or ai_meta.get("llm", {}).get("provider") or ("Groq" if record.processing_time is not None else None)

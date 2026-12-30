@@ -20,6 +20,7 @@ from app.models.user_model import User
 from app.models.transaction_model import Transaction
 from app.models.voice_record_model import VoiceRecord
 from app.services.period_service import PeriodService
+from app.utils.voice_timing import live_stt_ms
 
 
 class AdminDashboardService:
@@ -130,6 +131,8 @@ class AdminDashboardService:
             timing = llm_dict.get("_pipeline_timing") if isinstance(llm_dict, dict) else None
             if isinstance(timing, dict) and timing.get("stt_ms") is not None and float(timing["stt_ms"]) > 0:
                 stt_latencies_ms.append(float(timing["stt_ms"]))
+            elif live_stt_ms(timing):
+                stt_latencies_ms.append(live_stt_ms(timing))
             elif p_time is not None and float(p_time) > 0 and not rec_intent and not timing:
                 # Phiên mới qua STT, chưa phân tích: processing_time đúng là thời gian STT (giây; > 100 thì đã là ms)
                 val = float(p_time)

@@ -221,8 +221,10 @@ def apply_agent_result(
                     }
                     if route_elapsed_s is not None:
                         merged_llm["_pipeline_timing"]["route_ms"] = int(round(route_elapsed_s * 1000))
-                    if client_timing:
-                        merged_llm["_pipeline_timing"]["client"] = dict(client_timing)
+                    # Tinh chỉnh lại câu không gửi số đo mới: giữ số của lần nói đầu
+                    client = client_timing or prev_timing.get("client")
+                    if client:
+                        merged_llm["_pipeline_timing"]["client"] = dict(client)
                     if agent_steps:
                         # config / normalize / llm / handler (ms), số truy vấn + thời gian DB, phần trước Agent.run
                         merged_llm["_pipeline_timing"]["steps"] = dict(agent_steps)

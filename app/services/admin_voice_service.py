@@ -8,6 +8,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.repositories.admin_voice_repository import AdminVoiceRepository
+from app.utils.voice_timing import live_stt_ms
 from app.schemas.admin_voice_schema import (
     AdminVoiceListResponse,
     AdminVoiceListItem,
@@ -48,6 +49,13 @@ class AdminVoiceService:
         return {}
 
     @classmethod
+    def total_time_ms(cls, record: Any, llm_data: Dict[str, Any]) -> Optional[int]:
+        """Tổng thời gian xử lý; câu nói trực tiếp trên web cộng thêm phần chờ ra chữ để khớp STT + NLP."""
+        total = cls._normalize_processing_time_ms(record.processing_time)
+        wait = live_stt_ms(llm_data.get("_pipeline_timing"))
+        return total + int(round(wait)) if total is not None and wait else total
+
+    @classmethod
     def extract_pipeline_timing(cls, record: Any, llm_data: Dict[str, Any]) -> Dict[str, Any]:
         """Tách thời gian xử lý Voice (STT) và NLP (LLM) từ `_pipeline_timing` hoặc bản ghi chỉ mới qua bước STT."""
         timing = llm_data.get("_pipeline_timing") if isinstance(llm_data.get("_pipeline_timing"), dict) else {}
@@ -56,6 +64,8 @@ class AdminVoiceService:
             nlp_s = timing.get("nlp_s")
             stt_ms = timing.get("stt_ms")
             nlp_ms = timing.get("nlp_ms")
+            if stt_s is None and stt_ms is None:
+                stt_ms = live_stt_ms(timing)
             if stt_s is None and stt_ms is not None:
                 stt_s = round(float(stt_ms) / 1000.0, 3)
             if nlp_s is None and nlp_ms is not None:
@@ -141,7 +151,7 @@ class AdminVoiceService:
             resolved_user_name = user.full_name if user else None
 
             confidence_val = float(record.confidence) if record.confidence is not None else None
-            processing_time_ms = cls._normalize_processing_time_ms(record.processing_time)
+            processing_time_ms = cls.total_time_ms(record, llm_data)
             timing_info = cls.extract_pipeline_timing(record, llm_data)
 
             from app.ai.token_usage import summary as token_summary
@@ -286,7 +296,7 @@ class AdminVoiceService:
             )
 
         # 6. Processing
-        processing_time_ms = cls._normalize_processing_time_ms(record.processing_time)
+        processing_time_ms = cls.total_time_ms(record, llm_data)
         timing_info = cls.extract_pipeline_timing(record, llm_data)
         ai_meta = llm_data.get("_ai_metadata") if isinstance(llm_data.get("_ai_metadata"), dict) else {}
         provider = llm_data.get("provider") or ai_meta.get("llm", {}).get("provider") or ("Groq" if record.processing_time is not None else None)
