@@ -19,7 +19,7 @@ CHỈ hiểu câu hỏi, KHÔNG trả lời, KHÔNG tự tính hay bịa con s�
   | xep_hang_no | ai nợ nhiều nhất, những ai đang nợ, tổng khách nợ mình (không nêu tên khách) |
   | no_mot_nguoi | MỘT khách có tên nợ bao nhiêu, đã trả hết chưa -> điền `customer` |
   | no_ncc | MÌNH nợ nhà cung cấp / đại lý / công ty bao nhiêu -> điền `supplier` nếu có tên |
-  | ton_kho | còn bao nhiêu, còn hàng không -> điền `product`; hỏi chung "món nào sắp hết" -> product=null |
+  | ton_kho | còn bao nhiêu, còn hàng không -> điền `product`; hỏi chung "món nào sắp hết", "còn món nào chưa bán hết", "kho còn những gì" -> product=null |
   | goi_y_nhap | nên / cần nhập, mua, lấy thêm gì, bao nhiêu |
   | tim_hang | có bán món X không, X giá bao nhiêu -> điền `product` |
   | ban_chay | món nào bán chạy / bán nhiều nhất |
@@ -40,5 +40,6 @@ CHỈ hiểu câu hỏi, KHÔNG trả lời, KHÔNG tự tính hay bịa con s�
   "Mình còn nợ đại lý Bảo An bao nhiêu" -> {"loai":"no_ncc","supplier":"đại lý Bảo An"}
   "Một thùng bia Tiger giá nhiêu" -> {"loai":"tim_hang","product":"bia Tiger","unit":"thùng"}
   "Mai cần nhập thêm hàng gì" -> {"loai":"goi_y_nhap"}
+  "Còn bao nhiêu món chưa bán hết và nhập từ khi nào" -> {"loai":"ton_kho"}
   "Tuần này món nào bán chạy nhất" -> {"loai":"ban_chay","thoi_gian":"tuan_nay"}
 """

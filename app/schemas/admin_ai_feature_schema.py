@@ -37,6 +37,7 @@ class AdminUserAIFeatureUpdateRequest(BaseModel):
     duration_days: Optional[int] = Field(
         None, ge=0, le=3650, description="Hạn dùng tính từ hôm nay; 0 = không có hạn. Không gửi: gói mới 30 ngày, còn lại giữ hạn đang có"
     )
+    extend: bool = Field(False, description="Gia hạn: đúng gói đang còn hạn thì cộng `duration_days` vào hạn cũ thay vì tính từ hôm nay")
     note: Optional[str] = Field(None, max_length=255, description="Ghi chú của admin (VD: 'Đã thanh toán gói 50k')")
 
 

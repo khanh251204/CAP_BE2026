@@ -178,6 +178,7 @@ def update_user_ai_feature(
             allow_ocr=body.allow_ocr,
             note=body.note,
             duration_days=body.duration_days,
+            extend=body.extend,
             admin_id=current_admin_id,
         )
     except ValueError as exc:
@@ -195,6 +196,7 @@ def update_user_ai_feature(
             "allowed_intents": data["allowed_intents"],
             "allow_multi_item": data["allow_multi_item"],
             "allow_ocr": data["allow_ocr"],
+            "expires_at": data["expires_at"],
         },
         user_id=current_admin_id,
     )
@@ -222,6 +224,7 @@ def bulk_assign_ai_features(
             allow_ocr=body.allow_ocr,
             note=body.note,
             duration_days=body.duration_days,
+            extend=body.extend,
             admin_id=current_admin_id,
         )
     except ValueError as exc:

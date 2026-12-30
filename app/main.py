@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -10,9 +11,12 @@ logger = logging.getLogger(__name__)
 
 from app.configs.database import auth_db, check_db_health
 from app.configs.settings import settings
+from app.configs.api_prefix import API_PREFIX, LEGACY_API_PREFIX
 from app.middlewares.system_log_middleware import SystemLogMiddleware
+from app.web_app import mount_web
 from app.services.closing_scheduler import ClosingScheduler
 from app.services.data_lake_service import DataLakeService
+from app.services.chat_media import sweep_forever
 from app.services.notification_cleanup_service import NotificationCleanupScheduler
 from app.services.token_cleanup_service import TokenCleanupScheduler
 from app.services.data_retention_service import DataRetentionScheduler
@@ -26,6 +30,8 @@ from app.routes.bank_account_route import bank_account_router
 from app.routes.data_consent_route import data_consent_router
 from app.routes.invoice_check_route import invoice_check_router
 from app.routes.store_member_route import membership_router, store_owner_router
+from app.routes.chat_route import chat_router
+from app.routes.feedback_route import feedback_router, router as admin_feedback_router
 from app.routes.bom_route import bom_router
 from app.routes.product_unit_route import product_unit_router
 from app.routes.closing_route import router as closing_router
@@ -57,6 +63,7 @@ from app.routes.admin_ai_feature_route import router as admin_ai_feature_router
 from app.routes.subscription_route import router as subscription_router
 from app.routes.admin_shop_route import router as admin_shop_router
 from app.routes.mobile_theme_route import mobile_theme_router, router as admin_mobile_theme_router
+from app.routes.legal_route import legal_router, router as admin_legal_router
 
 
 @asynccontextmanager
@@ -121,7 +128,12 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.error(f"[InactivityReminderScheduler] Start error: {e}")
 
+    # 7. Xóa ảnh, video chat đã quá hạn giữ trên máy chủ
+    chat_sweeper = asyncio.create_task(sweep_forever())
+
     yield
+
+    chat_sweeper.cancel()
 
     try:
         ClosingScheduler.stop()
@@ -189,6 +201,8 @@ CORE_ROUTERS = [
     invoice_check_router,
     store_owner_router,
     membership_router,
+    chat_router,
+    feedback_router,
     bom_router,
     product_unit_router,
     groq_router,
@@ -201,6 +215,7 @@ CORE_ROUTERS = [
     closing_router,
     stt_router,
     mobile_theme_router,
+    legal_router,
     subscription_router,
 ]
 
@@ -226,15 +241,17 @@ ADMIN_ROUTERS = [
     admin_ai_feature_router,
     admin_shop_router,
     admin_mobile_theme_router,
+    admin_legal_router,
+    admin_feedback_router,
 ]
 
 
-for router in CORE_ROUTERS:
-    app.include_router(router, prefix="/api/v1")
+for router in CORE_ROUTERS + ADMIN_ROUTERS:
+    app.include_router(router, prefix=API_PREFIX)
 
 
-for router in ADMIN_ROUTERS:
-    app.include_router(router, prefix="/api/v1")
+for router in CORE_ROUTERS + ADMIN_ROUTERS:
+    app.include_router(router, prefix=LEGACY_API_PREFIX, include_in_schema=False)
 
 
 # =====================================================
@@ -262,11 +279,7 @@ def health_check():
 
 
 # =====================================================
-# ROOT
+# ROOT / WEB (đặt sau cùng)
 # =====================================================
 
-@app.get("/")
-def root():
-    return {
-        "message": "Expense Tracker Backend is Running!"
-    }
+mount_web(app, settings.WEB_DIST_DIR)

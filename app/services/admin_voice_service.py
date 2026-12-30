@@ -7,6 +7,7 @@ from typing import Optional, Dict, Any, List
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.configs.api_prefix import API_PREFIX
 from app.repositories.admin_voice_repository import AdminVoiceRepository
 from app.schemas.admin_voice_schema import (
     AdminVoiceListResponse,
@@ -107,7 +108,7 @@ class AdminVoiceService:
             audio_url = (
                 record.audio_path
                 if (record.audio_path and record.audio_path.startswith(("http://", "https://")))
-                else (f"/api/v1/admin/voice-records/{record.voice_id}/audio" if record.audio_path else None)
+                else (f"{API_PREFIX}/admin/voice-records/{record.voice_id}/audio" if record.audio_path else None)
             )
 
             items.append(
@@ -185,7 +186,7 @@ class AdminVoiceService:
         audio_obj = None
         if record.audio_path:
             # An toàn: không để lộ absolute filesystem path ra ngoài API
-            audio_url = record.audio_path if record.audio_path.startswith(("http://", "https://")) else f"/api/v1/admin/voice-records/{voice_id}/audio"
+            audio_url = record.audio_path if record.audio_path.startswith(("http://", "https://")) else f"{API_PREFIX}/admin/voice-records/{voice_id}/audio"
             duration = llm_data.get("audio_duration") or llm_data.get("duration")
             if duration is not None:
                 try:

@@ -678,6 +678,7 @@ def set_user_ai_feature(
     note: Optional[str] = None,
     admin_id: Optional[int] = None,
     duration_days: Optional[int] = None,
+    extend: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """
     Cập nhật quyền AI cho 1 tài khoản:
@@ -685,6 +686,7 @@ def set_user_ai_feature(
       `allowed_intents` / `allow_multi_item` / `allow_ocr` nếu admin gửi kèm.
     - Nếu không truyền `plan_code`: tùy chỉnh trực tiếp (`plan_code = None`, custom).
     - `duration_days`: hạn tính từ hôm nay, 0 = không có hạn. Không gửi: gói mới được 30 ngày, còn lại giữ hạn đang có.
+    - `extend`: gia hạn đúng gói đang dùng thì cộng tiếp vào hạn cũ còn lại (gói không có hạn thì giữ nguyên), không mất ngày đã trả.
     """
     from app.models.user_model import User
     from app.models.user_ai_feature_model import UserAIFeature
@@ -722,7 +724,10 @@ def set_user_ai_feature(
     if duration_days is None and resolved_plan_code and (row is None or row.plan_code != resolved_plan_code):
         duration_days = 0 if resolved_plan_code == "locked" else 30
     subscribed_at, expires_at = (row.subscribed_at, row.expires_at) if row else (None, None)
-    if duration_days is not None:
+    same_plan = row is not None and resolved_plan_code is not None and row.plan_code == resolved_plan_code
+    if extend and duration_days and same_plan and (expires_at is None or expires_at > now):
+        expires_at = expires_at + timedelta(days=duration_days) if expires_at else None
+    elif duration_days is not None:
         subscribed_at, expires_at = now, now + timedelta(days=duration_days) if duration_days > 0 else None
     if row is None:
         row = UserAIFeature(
@@ -767,6 +772,7 @@ def bulk_assign_user_ai_features(
     note: Optional[str] = None,
     admin_id: Optional[int] = None,
     duration_days: Optional[int] = None,
+    extend: bool = False,
 ) -> Dict[str, Any]:
     updated: List[int] = []
     not_found: List[int] = []
@@ -781,6 +787,7 @@ def bulk_assign_user_ai_features(
             note=note,
             admin_id=admin_id,
             duration_days=duration_days,
+            extend=extend,
         )
         if res is None:
             not_found.append(uid)

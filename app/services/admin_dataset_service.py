@@ -6,12 +6,14 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from sqlalchemy import func, or_, and_
 
+from app.configs.api_prefix import API_PREFIX
 from app.models.voice_record_model import VoiceRecord
 from app.models.user_model import User
 from app.models.transaction_model import Transaction
 from app.models.intent_model import Intent
 from app.repositories.admin_voice_repository import AdminVoiceRepository
 from app.services.data_lake_service import DataLakeService
+from app.services.legal_service import training_filter
 from app.services.admin_voice_ai_service import AdminVoiceAiService
 from app.schemas.admin_dataset_schema import (
     AdminDatasetListResponse,
@@ -97,7 +99,7 @@ class AdminDatasetService:
             audio_url = (
                 record.audio_path
                 if (record.audio_path and record.audio_path.startswith(("http://", "https://")))
-                else (f"/api/v1/admin/voice-records/{record.voice_id}/audio" if record.audio_path else None)
+                else (f"{API_PREFIX}/admin/voice-records/{record.voice_id}/audio" if record.audio_path else None)
             )
 
             from app.ai.token_usage import summary as token_summary
@@ -168,7 +170,7 @@ class AdminDatasetService:
 
         audio_url = None
         if record.audio_path:
-            audio_url = record.audio_path if record.audio_path.startswith(("http://", "https://")) else f"/api/v1/admin/voice-records/{voice_id}/audio"
+            audio_url = record.audio_path if record.audio_path.startswith(("http://", "https://")) else f"{API_PREFIX}/admin/voice-records/{voice_id}/audio"
 
         tx_dict = None
         if ai_result.transaction:
@@ -299,6 +301,11 @@ class AdminDatasetService:
         )
         if intent:
             query = query.filter(VoiceRecord.intent == intent)
+
+        # Chỉ xuất bản ghi của người đã đồng ý cho huấn luyện AI
+        allowed = training_filter(db)
+        if allowed is not None:
+            query = query.filter(allowed)
 
         records = query.order_by(VoiceRecord.created_at.desc()).limit(limit).all()
 

@@ -26,6 +26,7 @@ from app.services.groq_service import groq_service
 from app.services.gemini_service import gemini_service
 from app.services.system_log_service import log_event
 from app.services.data_consent_service import require_data_consent
+from app.services.legal_service import require_voice_consent
 from app.services.ai_usage_service import require_ai_quota
 
 logger = logging.getLogger(__name__)
@@ -178,7 +179,7 @@ async def _run_stt_pipeline(
             detail={"service": service_name, "code": "NO_SPEECH"},
             user_id=user_id,
             status_code=200,
-            api_path="/api/v1/speech/transcriptions"
+            api_path="/api/v2/speech/transcriptions"
         )
         return JSONResponse(
             status_code=status.HTTP_200_OK,
@@ -198,7 +199,7 @@ async def _run_stt_pipeline(
             detail={"service": service_name, "code": "AUDIO_TOO_SHORT"},
             user_id=user_id,
             status_code=400,
-            api_path="/api/v1/speech/transcriptions"
+            api_path="/api/v2/speech/transcriptions"
         )
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -218,7 +219,7 @@ async def _run_stt_pipeline(
             detail={"service": service_name, "code": "AUDIO_INVALID", "error": e.message},
             user_id=user_id,
             status_code=400,
-            api_path="/api/v1/speech/transcriptions"
+            api_path="/api/v2/speech/transcriptions"
         )
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -238,7 +239,7 @@ async def _run_stt_pipeline(
             detail={"service": service_name, "code": "SPEAKER_NOT_VERIFIED"},
             user_id=user_id,
             status_code=403,
-            api_path="/api/v1/speech/transcriptions"
+            api_path="/api/v2/speech/transcriptions"
         )
         return JSONResponse(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -258,7 +259,7 @@ async def _run_stt_pipeline(
             detail={"service": service_name, "error": str(e)},
             user_id=user_id,
             status_code=500,
-            api_path="/api/v1/speech/transcriptions"
+            api_path="/api/v2/speech/transcriptions"
         )
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -291,7 +292,7 @@ STT_PROVIDERS = {
 }
 
 
-@router.post("/speech/transcriptions", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permission("voice:use")), Depends(require_data_consent), Depends(require_ai_quota)])
+@router.post("/speech/transcriptions", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permission("voice:use")), Depends(require_data_consent), Depends(require_voice_consent), Depends(require_ai_quota)])
 async def create_transcription(
     file: UploadFile = File(...),
     provider: Literal["groq", "gemini"] = Query("groq", description="Dịch vụ STT: groq (mặc định, ưu tiên Zipformer trên máy chủ, dự phòng Groq Whisper) hoặc gemini"),

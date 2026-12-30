@@ -7,7 +7,7 @@ from app.configs.database import get_db
 from app.configs.jwt import get_current_user_id, require_permission
 from app.services.closing_service import ClosingService
 from app.services.permission_service import PermissionService
-from app.services.websocket_manager import ws_manager, authenticate_websocket
+from app.services.websocket_manager import ws_manager, authenticate_websocket_user
 from app.schemas.closing_schema import (
     
     ClosingPeriodRequest,
@@ -261,7 +261,7 @@ async def ws_closing_endpoint(
     - CLOSING_REPORT_FAILED
     """
     try:
-        user_id = authenticate_websocket(token)
+        user_id = authenticate_websocket_user(websocket, token)
     except Exception:
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return

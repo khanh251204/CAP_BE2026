@@ -8,7 +8,9 @@ from typing import Dict, Set, Any, Optional
 from fastapi import WebSocket
 # pyrefly: ignore [missing-import]
 from starlette.websockets import WebSocketState
+from app.configs.cookie import JWT_ACCESS_COOKIE_NAME
 from app.configs.jwt import decode_access_token
+from app.configs.settings import settings
 
 logger = logging.getLogger(__name__)
 
@@ -254,6 +256,30 @@ def trigger_report_update(
             )
     except Exception as e:
         logger.warning(f"Failed to trigger report socket update for user {user_id}: {e}")
+
+
+def _is_own_web_page(websocket: WebSocket) -> bool:
+    """
+    Kết nối mở từ chính trang web của mình (cùng tên miền với BE, hoặc nằm trong CORS_ORIGINS).
+    Trình duyệt tự gửi cookie kể cả khi trang lạ mở WebSocket, nên chỉ tin cookie khi Origin đúng.
+    """
+    origin = (websocket.headers.get("origin") or "").strip().rstrip("/").lower()
+    host = (websocket.headers.get("host") or "").strip().lower()
+    if not origin or origin == "null":
+        return False
+    if host and origin in (f"https://{host}", f"http://{host}"):
+        return True
+    return origin in {item.rstrip("/").lower() for item in settings.cors_origins_list if item != "*"}
+
+
+def authenticate_websocket_user(websocket: WebSocket, token: Optional[str] = None) -> int:
+    """
+    Xác thực người dùng app: ?token= trước, không có thì cookie HttpOnly của bản web
+    (JavaScript không đọc được cookie này nên web không gửi được ?token=).
+    """
+    if not token and _is_own_web_page(websocket):
+        token = websocket.cookies.get(JWT_ACCESS_COOKIE_NAME)
+    return authenticate_websocket(token)
 
 
 def authenticate_websocket(token: Optional[str]) -> int:

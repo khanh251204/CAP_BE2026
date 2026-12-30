@@ -455,18 +455,18 @@
   <script>
   'use strict';
 
-  const API = '/api/v1';
+  const API = '/api/v2';
 
   // Tên hiển thị & thứ tự các nhóm quyền (khớp app/configs/permissions.py)
   const MODULES = [
     ['PRODUCT', 'Sản phẩm'], ['INVENTORY', 'Tồn kho'], ['TRANSACTION', 'Giao dịch'],
     ['EXPENSE', 'Chi phí'], ['CUSTOMER', 'Khách hàng'], ['SUPPLIER', 'Nhà cung cấp'],
-    ['DEBT', 'Công nợ'], ['REPORT', 'Báo cáo'], ['CLOSING', 'Chốt sổ'],
+    ['DEBT', 'Công nợ'], ['REPORT', 'Báo cáo'], ['CLOSING', 'Chốt sổ'], ['FEEDBACK', 'Góp ý'],
     ['VOICE', 'Trợ lý giọng nói'], ['USER', 'Tài khoản cửa hàng'],
     ['ADMIN_DASHBOARD', 'QT · Dashboard'], ['ADMIN_USER', 'QT · Người dùng'],
     ['ADMIN_PRODUCT', 'QT · Sản phẩm'], ['ADMIN_TRANSACTION', 'QT · Giao dịch'],
     ['ADMIN_VOICE', 'QT · Giọng nói'], ['ADMIN_DATASET', 'QT · Dataset AI'],
-    ['ADMIN_NOTIFICATION', 'QT · Thông báo'], ['ADMIN_CLOSING', 'QT · Chốt sổ'],
+    ['ADMIN_NOTIFICATION', 'QT · Thông báo'], ['ADMIN_CLOSING', 'QT · Chốt sổ'], ['ADMIN_FEEDBACK', 'QT · Góp ý'],
     ['SYSTEM', 'Hệ thống & phân quyền'],
   ];
   const MODULE_LABEL = Object.fromEntries(MODULES);

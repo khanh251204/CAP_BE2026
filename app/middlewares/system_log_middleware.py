@@ -113,6 +113,10 @@ def _should_skip_logging(request: Request) -> bool:
     if clean_path in ("", "/", "/health", "/ping"):
         return True
 
+    # 7. Bỏ qua file của bản web (WEB_DIST_DIR): mọi API đều nằm dưới /api/
+    if request.method in ("GET", "HEAD") and not path.startswith("/api/"):
+        return True
+
     return False
 
 
@@ -183,7 +187,7 @@ def resolve_log_step(api_path: str = None, current_step: str = None) -> str:
         return current_step
 
     path = (api_path or "").lower()
-    # 1. STT: API POST /api/v1/speech/transcriptions
+    # 1. STT: API POST /api/v2/speech/transcriptions
     if "/speech/transcriptions" in path:
         return "STT"
 

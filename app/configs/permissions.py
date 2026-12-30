@@ -66,6 +66,9 @@ PERMISSIONS: List[Dict[str, str]] = [
     {"code": "user:delete", "module": "USER", "description": "Xóa hoặc vô hiệu hóa người dùng"},
     {"code": "user:assign_role", "module": "USER", "description": "Phân vai trò và quyền hạn cho người dùng"},
 
+    # FEEDBACK
+    {"code": "feedback:create", "module": "FEEDBACK", "description": "Gửi đánh giá và góp ý từ ứng dụng"},
+
     # ===================== QUẢN TRỊ HỆ THỐNG (dữ liệu của mọi user) =====================
     {"code": "admin_dashboard:read", "module": "ADMIN_DASHBOARD", "description": "Xem dashboard quản trị toàn hệ thống"},
 
@@ -91,6 +94,9 @@ PERMISSIONS: List[Dict[str, str]] = [
 
     {"code": "admin_closing:read", "module": "ADMIN_CLOSING", "description": "Xem chốt sổ, email báo cáo và cấu hình chốt sổ của mọi người dùng"},
     {"code": "admin_closing:manage", "module": "ADMIN_CLOSING", "description": "Mở lại / chốt lại kỳ, gửi lại email, sửa cấu hình chốt sổ của người dùng"},
+
+    {"code": "admin_feedback:read", "module": "ADMIN_FEEDBACK", "description": "Xem đánh giá và góp ý của người dùng"},
+    {"code": "admin_feedback:manage", "module": "ADMIN_FEEDBACK", "description": "Đổi trạng thái, ghi chú, xóa đánh giá và góp ý"},
 
     {"code": "system:log_read", "module": "SYSTEM", "description": "Xem nhật ký hệ thống và audit log"},
     {"code": "system:setting_manage", "module": "SYSTEM", "description": "Xem và đổi cài đặt ghi vết: bật / tắt Audit Log theo chức năng, mức chi tiết, thời gian giữ log, dọn dữ liệu"},
@@ -124,6 +130,7 @@ DEFAULT_ROLE_PERMISSIONS: Dict[str, List[str]] = {
         "customer:read",
         "debt:read",
         "voice:use",
+        "feedback:create",
     ],
 }
 

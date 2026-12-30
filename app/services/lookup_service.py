@@ -9,12 +9,13 @@ import re
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.models.customer_model import Customer
 from app.models.debt_model import Debt
 from app.models.intent_model import Intent
+from app.models.inventory_model import InventoryTransaction
 from app.models.supplier_model import Supplier
 from app.models.transaction_model import Transaction
 from app.models.transactionDetail_model import TransactionDetail
@@ -34,6 +35,8 @@ from app.services.stock_status import _fmt
 TOP_LIMIT = 5
 COLLECT_DEBT_INTENTS = ("thu_no_khach_hang", "thu_no_phai_thu", "thu_no_khach")
 PURCHASE_INTENTS = ("mua_hang", "nhap_hang")
+# Giao dịch làm hàng vào kho; còn lại (khách trả hàng, sửa đơn bán) không tính là nhập
+STOCK_IN_INTENTS = PURCHASE_INTENTS + ("nhap_kho", "ghi_no_phai_tra", "ghi_no_nha_cung_cap")
 PERIOD_LOAI = ("loi_lo", "doanh_thu", "chi_phi", "nhap_hang", "ban_chay", "thu_no")
 
 # Cách xưng hô / loại hình đứng trước tên, không phải lúc nào cũng có trong danh bạ
@@ -111,6 +114,8 @@ class LookupService:
                 return cls._debt_of_person(db, user_id, payload["supplier"], "PAYABLE")
             return cls._debt_ranking(db, user_id, "PAYABLE")
         if loai == "ton_kho":
+            if payload.get("stock_view") == "in_stock":
+                return cls._in_stock(db, user_id)
             return cls._low_stock(db, user_id)
         if loai == "goi_y_nhap":
             return cls._restock(db, user_id, payload)
@@ -360,6 +365,56 @@ class LookupService:
                 found["message"] = f"Chưa cần nhập '{name}': còn đủ bán {found['cover_days']} ngày tới hoặc chưa đủ số liệu bán hàng."
             found["not_enough_data"], found["dishes_without_bom"] = [], []
         return {**found, "items": items[:10], "total": len(items)}
+
+    @staticmethod
+    def _last_import_dates(db: Session, user_id: int, product_ids: List[int]) -> Dict[int, Any]:
+        """{product_id: ngày nhập gần nhất}. Nhập kho không gắn giao dịch thì lấy ngày ghi phiếu."""
+        moved_at = func.coalesce(Transaction.transaction_date, InventoryTransaction.created_at)
+        rows = (
+            db.query(InventoryTransaction.product_id, func.max(moved_at))
+            .outerjoin(Transaction, InventoryTransaction.transaction_id == Transaction.transaction_id)
+            .outerjoin(Intent, Transaction.intent_id == Intent.intent_id)
+            .filter(
+                InventoryTransaction.user_id == user_id,
+                InventoryTransaction.inventory_type == "IN",
+                InventoryTransaction.product_id.in_(product_ids),
+                or_(InventoryTransaction.transaction_id.is_(None), Intent.intent_name.in_(STOCK_IN_INTENTS)),
+            )
+            .group_by(InventoryTransaction.product_id)
+            .all()
+        )
+        return {pid: at for pid, at in rows if at}
+
+    @classmethod
+    def _in_stock(cls, db: Session, user_id: int) -> Dict[str, Any]:
+        """Hàng đang còn trong kho kèm ngày nhập gần nhất, món nhập lâu nhất đứng trước."""
+        from app.repositories.product_repository import get_products_with_stock
+
+        rows = [p for p in get_products_with_stock(db, user_id) if float(p.get("stock_quantity") or 0) > 0]
+        dates = cls._last_import_dates(db, user_id, [p["product_id"] for p in rows]) if rows else {}
+        rows.sort(key=lambda p: (p["product_id"] not in dates, str(dates.get(p["product_id"], "")), p["name"] or ""))
+        products = []
+        for p in rows[:10]:
+            quantity, minimum = float(p["stock_quantity"]), float(p.get("min_quantity") or 0)
+            at = dates.get(p["product_id"])
+            products.append({
+                "product_id": p["product_id"], "product_name": p["name"], "default_unit": p["default_unit"],
+                "unit_price": p["unit_price"], "quantity": quantity, "min_quantity": minimum,
+                "stock_status": "LOW" if minimum > 0 and quantity <= minimum else "IN",
+                "last_import_date": at.strftime("%Y-%m-%d") if at else None,
+            })
+        data = {"keyword": "", "total": len(rows), "products": products, "stock_view": "in_stock"}
+        if not rows:
+            return _ok("Trong kho không còn món nào.", **data)
+
+        def describe(p: Dict[str, Any]) -> str:
+            at = dates.get(p["product_id"])
+            when = f"nhập gần nhất {at.strftime('%d/%m/%Y')}" if at else "chưa có lần nhập"
+            return f"{cls._qty_text({**p, 'unit': p['default_unit']})} ({when})"
+
+        listed = "; ".join(describe(p) for p in products[:TOP_LIMIT])
+        more = len(rows) - TOP_LIMIT
+        return _ok(f"Còn {len(rows)} món chưa bán hết: {listed}" + (f" và {more} món khác." if more > 0 else "."), **data)
 
     @classmethod
     def _low_stock(cls, db: Session, user_id: int) -> Dict[str, Any]:

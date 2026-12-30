@@ -4,6 +4,21 @@ import cloudinary.uploader
 from app.configs.cloudinary_config import CLOUDINARY_NAME
 
 
+def upload_image(file_bytes: bytes, filename: str, folder: str) -> Dict[str, Any]:
+    """Tải 1 ảnh lên Cloudinary, thu nhỏ còn tối đa 1600x1600 (ảnh chụp màn hình vẫn đọc được chữ)."""
+    if not CLOUDINARY_NAME:
+        raise RuntimeError("Chưa cấu hình tài khoản Cloudinary trên máy chủ.")
+    file_obj = io.BytesIO(file_bytes)
+    file_obj.name = filename
+    result = cloudinary.uploader.upload(
+        file_obj,
+        resource_type="image",
+        folder=folder,
+        transformation=[{"width": 1600, "height": 1600, "crop": "limit", "quality": "auto", "fetch_format": "auto"}],
+    )
+    return {"secure_url": result.get("secure_url"), "url": result.get("url"), "public_id": result.get("public_id")}
+
+
 def upload_voice_audio(
     file_bytes: bytes,
     filename: str = "voice.wav",

@@ -1,6 +1,7 @@
 import os
 from fastapi import Response
 from app.configs.settings import settings
+from app.configs.api_prefix import LEGACY_API_PREFIX, REFRESH_COOKIE_PATH
 
 
 JWT_ACCESS_COOKIE_NAME = settings.JWT_ACCESS_COOKIE_NAME
@@ -52,7 +53,7 @@ def set_refresh_cookie(
             * 60
             * 60
         ),
-        path="/api/v1"
+        path=REFRESH_COOKIE_PATH
     )
 
 
@@ -73,13 +74,15 @@ def delete_access_cookie(
 def delete_refresh_cookie(
     response: Response
 ):
-    response.delete_cookie(
-        key=JWT_COOKIE_NAME,
-        path="/api/v1",
-        httponly=JWT_COOKIE_HTTPONLY,
-        secure=JWT_COOKIE_SECURE,
-        samesite=JWT_COOKIE_SAMESITE
-    )
+    # Xóa cả cookie cấp trước đây ở đường dẫn cũ
+    for path in (REFRESH_COOKIE_PATH, LEGACY_API_PREFIX):
+        response.delete_cookie(
+            key=JWT_COOKIE_NAME,
+            path=path,
+            httponly=JWT_COOKIE_HTTPONLY,
+            secure=JWT_COOKIE_SECURE,
+            samesite=JWT_COOKIE_SAMESITE
+        )
 
 
 def delete_auth_cookies(

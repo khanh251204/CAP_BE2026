@@ -162,7 +162,7 @@ def subscribe_demo(
         },
         user_id=user_id,
         status_code=200,
-        api_path="/api/v1/agent/plans/subscribe",
+        api_path="/api/v2/agent/plans/subscribe",
     )
     return {
         "success": True,

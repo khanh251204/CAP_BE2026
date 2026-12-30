@@ -33,6 +33,9 @@ class Settings(BaseSettings):
         description="MySQL / TiDB database connection URL"
     )
 
+    # Thư mục bản web của app mobile (`npx expo export --platform web` -> dist). Để trống: "/" trả JSON như cũ.
+    WEB_DIST_DIR: Optional[str] = Field(None, description="Thư mục dist bản web, BE phục vụ ở /")
+
     # 3. AI Service Keys
     GROQ_API_KEY: Optional[str] = Field(None, description="Groq API Key for Whisper STT and LLM")
     GROQ_API_KEY_2: Optional[str] = Field(None, description="Groq API Key dự phòng, dùng khi GROQ_API_KEY lỗi")

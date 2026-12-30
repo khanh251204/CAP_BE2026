@@ -16,6 +16,7 @@ services:
     volumes:
       - app_logs:/app/logs
       - app_data_lake:/app/data_lake
+      - app_chat_media:/app/chat_media
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
@@ -27,3 +28,4 @@ services:
 volumes:
   app_logs:
   app_data_lake:
+  app_chat_media:
