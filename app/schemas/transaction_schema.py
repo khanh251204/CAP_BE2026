@@ -223,6 +223,13 @@ class TransactionPartnerBrief(BaseModel):
     name: Optional[str] = None
 
 
+class PaymentHistoryItem(BaseModel):
+    """Một lần trả tiền của đơn ghi nợ"""
+    amount: float
+    paid_at: Optional[datetime] = None
+    upfront: bool = Field(False, description="True = tiền trả ngay lúc mua")
+
+
 class TransactionResponseItem(BaseModel):
     transaction_id: int
     user_id: int
@@ -250,6 +257,9 @@ class TransactionResponseItem(BaseModel):
     recorded_by: Optional[str] = Field(None, description="Tên nhân viên đã ghi; null nếu chủ tự ghi hoặc không có vết")
     paid_amount: Optional[float] = Field(None, description="Chỉ có ở chi tiết đơn ghi nợ: đã trả tới hiện tại")
     remaining_debt: Optional[float] = Field(None, description="Chỉ có ở chi tiết đơn ghi nợ: còn nợ tới hiện tại")
+    payment_history: List[PaymentHistoryItem] = Field(
+        default_factory=list, description="Chỉ có ở đơn ghi nợ đã thu / trả thêm: từng lần trả, cũ trước"
+    )
     is_closed: bool = Field(False, description="Giao dịch thuộc kỳ đã chốt sổ (CLOSED) -> không được sửa / xoá")
     closed_period: Optional[str] = Field(None, description="Nhãn kỳ đã chốt chứa giao dịch, vd 'tháng 10/2026'")
 
