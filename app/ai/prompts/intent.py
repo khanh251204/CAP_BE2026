@@ -34,8 +34,8 @@ INTENT_DEBT = """
 # Khối chi phí: chi_phi vs trả nợ NCC, chi_phi vs mua hàng
 INTENT_EXPENSE = """
    - `chi_phi` vs `tra_no_nha_cung_cap`: "thanh toán", "đóng", "trả", "chi" + một khoản chi
-     (tiền điện, nước, internet, mặt bằng, lương, vận chuyển, rác...) -> `chi_phi`.
-     VD: "Thanh toán tiền điện 1 triệu", "Đóng tiền nước 200k", "Trả lương bảo vệ 4 triệu" -> `chi_phi`.
+     (tiền điện, nước, internet, mặt bằng, chỗ bán, sạp chợ, lương, vận chuyển, rác...) -> `chi_phi`.
+     VD: "Thanh toán tiền điện 1 triệu", "Đóng tiền chỗ bán 100k", "Trả lương bảo vệ 4 triệu" -> `chi_phi`.
      Chỉ khi trả cho NHÀ CUNG CẤP / trả nợ tiền hàng -> `tra_no_nha_cung_cap`.
      "Trả"/"đóng"/"chi" + khoản chi vận hành (vận chuyển, giao hàng, nhân công, thuê mặt bằng/xưởng, quảng cáo,
      phí ngân hàng, sửa máy, xăng xe...) mà KHÔNG có "nợ" và KHÔNG nêu nhà cung cấp -> luôn là `chi_phi`.

@@ -310,6 +310,42 @@ _SUBJECT_REPAY_RE = re.compile(
 )
 
 
+_SUPPLIER_PAY_INTENTS = ("tra_no_nha_cung_cap", "tra_no_ncc", "thu_no_nha_cung_cap")
+_NOT_EXPENSE_RE = re.compile(
+    r"(?<!\w)(?:nợ|thiếu|tất toán|nhà cung cấp|ncc|đại lý|công ty|xưởng|lò|vựa|mối|tiền hàng|tiền cọc)(?!\w)", re.IGNORECASE
+)
+# "đóng tiền chỗ bán", "trả 90000 đồng tiền bốc xếp". Chỉ nhận khoản chi vận hành quen thuộc: "trả tiền gạo" có thể
+# là trả tiền hàng nên vẫn hỏi nhà cung cấp; "nước" phải hết cụm để không lẫn "nước mía", "nước mắm".
+_OPERATING_COST_RE = re.compile(
+    r"(?<!\w)(?:đóng|trả|chi|nộp|thanh toán)\s+(?:[\d.,]+\s*(?:đồng|nghìn|ngàn|triệu|k|tr)?\s+)?"
+    r"((?:(?:tiền|phí|cước|thuế)\s+)?(?:"
+    r"chỗ(?=\s+(?:bán|ngồi|đậu|để|thuê)(?!\w)|\s*[\d,.]|\s*$)|thuê|sạp|quầy|ki\s?ốt|kiot|mặt bằng|vỉa hè|lề đường|chợ|bến bãi|"
+    r"gửi xe|giữ xe|điện|nước(?=\s*(?:[\d,.]|$|tháng|máy|sinh hoạt))|rác|vệ sinh|internet|mạng|wifi|lương|nhân công|"
+    r"bốc xếp|bốc vác|vận chuyển|ship|xăng|môn bài|bảo vệ|quảng cáo|sửa"
+    r")(?!\w)[^\d,.]*)",
+    re.IGNORECASE,
+)
+_COST_TAIL_RE = re.compile(
+    r"\s+(?:hết|bằng|tiền mặt|chuyển khoản|hôm|sáng|trưa|chiều|tối|cho|là|tháng|rồi)(?!\w).*$", re.IGNORECASE
+)
+
+
+def resolve_operating_cost_intent(intent: Optional[str], entities: dict, text: Optional[str]) -> tuple:
+    """
+    LLM đôi khi coi "Đóng tiền chỗ bán 100 nghìn" là trả nợ nhà cung cấp rồi hỏi tên nhà cung cấp.
+    Câu nêu rõ khoản chi vận hành, không có "nợ" và không nêu nhà cung cấp -> chi_phi.
+    """
+    if intent not in _SUPPLIER_PAY_INTENTS or not text:
+        return intent, entities
+    if any(entities.get(k) for k in ("supplier", "supplier_name", "supplier_id", "customer", "debt_id")):
+        return intent, entities
+    found = None if _NOT_EXPENSE_RE.search(text) else _OPERATING_COST_RE.search(text)
+    if not found:
+        return intent, entities
+    spoken = _COST_TAIL_RE.sub("", " ".join(found.group(1).split())).strip()
+    return "chi_phi", {**entities, "category": entities.get("category") or spoken}
+
+
 def resolve_credit_sale_intent(intent: Optional[str], entities: dict, text: Optional[str] = None) -> tuple:
     """
     Chuẩn hóa chiều công nợ và đơn bán/mua chịu kèm hàng:

@@ -13,7 +13,7 @@ STT_MODEL_VERSION = "2024-v3-turbo"
 LLM_PROVIDER = "Groq"
 LLM_MODEL = "qwen/qwen3.8-27b"
 LLM_MODEL_VERSION = "qwen3.8-27b"
-PROMPT_VERSION = "1.2.0"
+PROMPT_VERSION = "1.2.1"  # 1.2.1: tiền chỗ bán, sạp chợ là chi phí
 
 
 def get_ai_metadata(llm_model: Optional[str] = None) -> Dict[str, Any]:
