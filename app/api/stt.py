@@ -452,9 +452,25 @@ async def live_transcription_ws(
     silence_ms = 0
     last_partial_text = ""
     last_decode_ts = time.perf_counter()
+    # Chữ tạm chạy riêng để vòng nhận âm thanh không phải chờ: máy chủ nhận diện chậm hơn chu kỳ chữ tạm
+    # thì âm thanh từng dồn lại, bấm dừng phải chờ 15-35 giây.
+    partial_task: Optional[asyncio.Task] = None
+    utterance_no = 0  # tăng khi chốt câu, để chữ tạm của câu cũ không gửi muộn
+
+    async def _run_partial() -> None:
+        nonlocal last_decode_ts
+        try:
+            await _decode_and_send("PARTIAL")
+        except Exception as exc:
+            logger.debug(f"Bỏ qua chữ tạm: {exc}")
+        finally:
+            last_decode_ts = time.perf_counter()  # nghỉ đủ chu kỳ tính từ lúc xong, chừa CPU cho người khác
 
     async def _decode_and_send(event_name: str, reason: Optional[str] = None) -> None:
-        nonlocal last_partial_text
+        nonlocal last_partial_text, utterance_no
+        if event_name == "FINAL":
+            utterance_no += 1
+        current_utterance = utterance_no
         if len(pcm_buffer) < SAMPLE_RATE * BYTES_PER_SAMPLE * 0.25:
             if event_name == "FINAL":
                 await websocket.send_text(
@@ -472,7 +488,7 @@ async def live_transcription_ws(
         lat_ms = round((time.perf_counter() - t0) * 1000.0, 1)
 
         if event_name == "PARTIAL":
-            if text and text != last_partial_text:
+            if text and text != last_partial_text and current_utterance == utterance_no:
                 last_partial_text = text
                 await websocket.send_text(
                     json.dumps(
@@ -500,7 +516,8 @@ async def live_transcription_ws(
             )
 
     def _reset_utterance() -> None:
-        nonlocal speech_started, silence_ms, last_partial_text, last_decode_ts
+        nonlocal speech_started, silence_ms, last_partial_text, last_decode_ts, utterance_no
+        utterance_no += 1
         pcm_buffer.clear()
         vad_tail.clear()
         speech_started = False
@@ -544,10 +561,12 @@ async def live_transcription_ws(
                     _reset_utterance()
                     continue
 
-                now = time.perf_counter()
-                if speech_started and (now - last_decode_ts) * 1000.0 >= partial_interval_ms:
-                    last_decode_ts = now
-                    await _decode_and_send("PARTIAL")
+                if (
+                    speech_started
+                    and (partial_task is None or partial_task.done())
+                    and (time.perf_counter() - last_decode_ts) * 1000.0 >= partial_interval_ms
+                ):
+                    partial_task = asyncio.create_task(_run_partial())
 
             elif msg.get("text") is not None:
                 raw = msg["text"].strip()
