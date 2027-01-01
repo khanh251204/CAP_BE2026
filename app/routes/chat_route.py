@@ -19,7 +19,7 @@ from app.configs.jwt import get_actor_user_id
 from app.services import chat_media
 from app.services.chat_hub import Connection, chat_hub, with_db
 from app.services.chat_service import GROUP_TITLE, MAX_LENGTH, ChatService, Shop, shop_of
-from app.services.websocket_manager import authenticate_websocket
+from app.services.websocket_manager import authenticate_websocket_user
 
 logger = logging.getLogger(__name__)
 
@@ -278,7 +278,8 @@ async def chat_ws(websocket: WebSocket, token: Optional[str] = Query(None)):
                 REACTION (toàn bộ icon hiện có của một tin), ERROR, PONG
     """
     try:
-        user_id = authenticate_websocket(token)
+        # Đăng nhập chỉ trả cookie nên app thường không có mã để gửi qua ?token=
+        user_id = authenticate_websocket_user(websocket, token)
         shop, newest = await run_in_threadpool(with_db, lambda db: (shop_of(db, user_id), ChatService.newest_id(db)))
     except Exception:  # noqa: BLE001
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
