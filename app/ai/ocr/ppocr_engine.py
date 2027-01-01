@@ -19,6 +19,7 @@ THRESH, BOX_THRESH, UNCLIP = 0.2, 0.45, 1.4   # theo inference.yml của bản s
 MIN_LINE_CONF = 0.5
 MAX_REC_WIDTH = 3200
 REC_BATCH = 6
+FLIP_MARGIN = 1.05   # đọc ngược phải hơn hẳn mới xoay, tránh lật nhầm ảnh thẳng
 
 
 def model_dir(root: str, kind: str) -> str:
@@ -146,6 +147,25 @@ class PPOcrEngine:
                     out[i] = ("".join(self.chars[j] for j in ids[k][seen]), float(conf[k][seen].mean()))
         return out
 
+    def _upright(self, bgr) -> tuple:
+        """
+        Xoay ảnh về đúng chiều rồi trả (ảnh, các khung chữ). Phiếu chụp ngang / lộn ngược nếu để nguyên sẽ đọc ra
+        chữ rác mà độ tin cậy vẫn đủ lọt qua. Ngang: đa số khung chữ đứng dọc. Lộn ngược: đọc thử vài dòng dài
+        nhất ở cả hai chiều, chiều nào tin cậy hơn thì chọn (ảnh thẳng chỉ tốn thêm một lượt đọc thử).
+        """
+        np = self.np
+        boxes = self._detect(bgr)
+        size = lambda p: (np.linalg.norm(p[1] - p[0]), np.linalg.norm(p[3] - p[0]))
+        if boxes and sum(h >= 1.5 * w for w, h in map(size, boxes)) * 2 > len(boxes):
+            bgr = np.rot90(bgr).copy()
+            boxes = self._detect(bgr)
+        longest = [self._crop(bgr, p) for p in sorted(boxes, key=lambda p: size(p)[0], reverse=True)[:REC_BATCH]]
+        score = lambda crops: sum(c for _, c in self._recognize(crops))
+        if longest and score([np.rot90(c, 2).copy() for c in longest]) > FLIP_MARGIN * score(longest):
+            bgr = np.rot90(bgr, 2).copy()
+            boxes = self._detect(bgr)
+        return bgr, boxes
+
     def extract_text(self, image) -> Dict:
         """Ảnh PIL (cạnh dài đã thu về <= 1800) -> {"text", "confidence", "latency_ms", "n_tiles"}."""
         with self._lock:
@@ -153,7 +173,7 @@ class PPOcrEngine:
                 self._load()
             start = time.perf_counter()
             bgr = self.cv2.cvtColor(self.np.asarray(image), self.cv2.COLOR_RGB2BGR)
-            boxes = self._detect(bgr)
+            bgr, boxes = self._upright(bgr)
             read = self._recognize([self._crop(bgr, p) for p in boxes])
             kept = [(p, t.strip(), c) for p, (t, c) in zip(boxes, read) if t.strip() and c >= MIN_LINE_CONF]
             text = "\n".join(join_rows([(p, t) for p, t, _ in kept]))
