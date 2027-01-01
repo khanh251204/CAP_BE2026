@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import Optional
+from typing import List, Optional
 
 
 class AnalysisRequest(BaseModel):
@@ -23,6 +23,17 @@ class PartyChoiceRequest(BaseModel):
     )
 
 
+class FormDraftItem(BaseModel):
+    """Một mặt hàng trong biểu mẫu nhập nhanh nhiều sản phẩm."""
+
+    product: Optional[str] = Field(None, max_length=200, description="Tên sản phẩm")
+    product_id: Optional[int] = Field(None, description="ID sản phẩm đã chọn từ danh sách")
+    quantity: Optional[float] = Field(None, description="Số lượng")
+    unit: Optional[str] = Field(None, max_length=50, description="Đơn vị")
+    price: Optional[float] = Field(None, description="Đơn giá")
+    total_price: Optional[float] = Field(None, description="Thành tiền nếu nhập tổng thay vì đơn giá")
+
+
 class FormDraftRequest(BaseModel):
     """Nhập bằng biểu mẫu: app gửi sẵn nghiệp vụ + trường đã chọn (không qua LLM)."""
 
@@ -33,6 +44,7 @@ class FormDraftRequest(BaseModel):
     unit: Optional[str] = Field(None, max_length=50, description="Đơn vị")
     price: Optional[float] = Field(None, description="Đơn giá, hoặc số tiền với chi phí / thu - trả nợ")
     total_price: Optional[float] = Field(None, description="Tổng tiền nếu người dùng nhập tổng thay vì đơn giá")
+    items: Optional[List[FormDraftItem]] = Field(None, description="Danh sách nhiều sản phẩm (bán hàng / nhập hàng)")
     customer: Optional[str] = Field(None, max_length=200)
     customer_id: Optional[int] = None
     supplier: Optional[str] = Field(None, max_length=200)
