@@ -1,6 +1,7 @@
 # app/routes/groq_route.py
 
 import os
+import time
 import asyncio
 import logging
 import tempfile
@@ -34,6 +35,7 @@ from app.ai.rag.normalization_service import NormalizationService
 from app.services.session_store_service import SessionStoreService
 from app.services.data_consent_service import require_data_consent
 from app.services.ai_usage_service import count_one, save_one
+from app.utils.voice_timing import with_agent_timing
 from app.configs.database import get_db
 from sqlalchemy.orm import Session
 
@@ -104,10 +106,12 @@ async def voice_transaction(
 
     try:
 
+        route_start = time.perf_counter()
         req_method = getattr(request, "input_method", None)
         is_voice = bool(request.voice_id or (req_method and req_method.upper() == "VOICE"))
         input_method_val = "VOICE" if is_voice else "MANUAL"
 
+        nlp_start = time.perf_counter()
         result = await transaction_agent.run(
             user_id=current_user_id,
             text=request.text,
@@ -115,6 +119,9 @@ async def voice_transaction(
             accept_transactions=request.accept_transactions,
             draft_id=request.draft_id,
         )
+        nlp_s = time.perf_counter() - nlp_start
+        # Số đo từng bước: lấy ra để lưu, không trả về app
+        agent_steps = result.pop("_timing", None) if isinstance(result, dict) else None
         if request.draft_id and isinstance(result, dict) and not result.get("transactions"):
             result.update(draft_id=request.draft_id, text=request.text)
 
@@ -129,7 +136,11 @@ async def voice_transaction(
                             v_rec.intent = result.get("intent")
                             # Cộng dồn token với lần phân tích ở bước STT trước đó (cùng giao dịch)
                             from app.ai.token_usage import merge_usage
-                            v_rec.llm_output = merge_usage(v_rec.llm_output, result.get("analysis"))
+                            v_rec.llm_output, v_rec.processing_time = with_agent_timing(
+                                v_rec.llm_output, v_rec.processing_time,
+                                merge_usage(v_rec.llm_output, result.get("analysis")),
+                                nlp_s, time.perf_counter() - route_start, agent_steps,
+                            )
                             if not v_rec.user_id:
                                 v_rec.user_id = current_user_id
                             mcp_res = result.get("mcp_result") if isinstance(result, dict) else None
@@ -190,6 +201,7 @@ async def voice_transaction(
                             "token_usage": tok_usage,
                             "voice_id": request.voice_id,
                             "input_method": input_method_val,
+                            "steps": agent_steps,
                         },
                         user_id=current_user_id,
                         status_code=200,
@@ -399,6 +411,14 @@ async def confirm_action(
         }
 
     intent = pending["intent"]
+
+    # Phiếu quét mặc định là phiếu nhập; người dùng chọn "Bán hàng" ở màn duyệt thì ghi thành đơn bán
+    corrected = body.corrected_transaction if body else None
+    if intent == "mua_hang" and corrected and corrected.intent == "ban_hang" and (pending.get("payload") or {}).get("source") == "OCR":
+        from app.ai.ocr.service import as_sale
+        intent = "ban_hang"
+        sale = await asyncio.to_thread(as_sale, db, current_user_id, pending["payload"])
+        pending = {**pending, "intent": intent, "payload": sale}
 
     # Kiểm tra gói AI của tài khoản (chặn nếu admin vừa hạ gói/tắt intent trước lúc bấm xác nhận)
     from app.services.ai_feature_service import get_user_ai_config, locked_intent_message
@@ -646,6 +666,7 @@ async def confirm_action(
         tx_id = result.get("transaction_id") or result.get("data", {}).get("transaction_id")
 
     def _sync_post_confirm():
+        DataLakeService.ingest_invoice_confirmation(current_user_id, ai_result, {**payload, "intent": intent}, tx_id)
         if voice_id:
             try:
                 from app.services.voice_record_service import link_voice_record_to_transaction

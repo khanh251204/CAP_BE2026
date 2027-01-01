@@ -46,13 +46,22 @@ class AgentConfirmService:
         new_name = corr_dict.get(name_key) or corr_dict.get(kind)
         if renamed:
             payload[name_key] = new_name
-        if id_key in corr_dict:
+        if corr_dict.get(id_key):
+            # Đã chọn người có sẵn: không tạo mới nữa
             payload[id_key] = corr_dict[id_key]
-            if corr_dict[id_key]:
-                # Đã chọn người có sẵn: không tạo mới nữa
-                payload.pop(f"new_{kind}", None)
+            payload.pop(f"new_{kind}", None)
             if corr_dict[id_key] != old_id:
                 payload.pop(note_key, None)
+            return
+        if id_key in corr_dict:
+            # App gửi id = null: người dùng tự nhập người mới (bước lưu sẽ tạo) hoặc bỏ người đang gắn
+            payload[id_key] = None
+            if normalize_name(payload.get(name_key)) != normalize_name(old_name):
+                payload.pop(note_key, None)
+            if payload.get(name_key):
+                payload[f"new_{kind}"] = True
+            else:
+                payload.pop(f"new_{kind}", None)
             return
         if not renamed or normalize_name(new_name) == normalize_name(old_name):
             return

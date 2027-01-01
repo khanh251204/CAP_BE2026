@@ -1,8 +1,10 @@
 import os
+import threading
+from pathlib import Path
 import json
 import logging
 from datetime import datetime
-from typing import Optional, Dict, Any
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from sqlalchemy.orm import Session
 from app.models.voice_record_model import VoiceRecord
@@ -43,6 +45,439 @@ class DataLakeService:
         ]
         for z in zones:
             os.makedirs(z, exist_ok=True)
+
+    # ------------------------------------------------------------------ Hóa đơn quét (OCR)
+    @classmethod
+    def _write_json(cls, zone: Tuple[str, str], scan_id: str, payload: Dict[str, Any]) -> str:
+        """data_lake/<zone>/invoice/<ngày>/<scan_id>.json, trả đường dẫn tương đối."""
+        folder = os.path.join(cls.get_base_dir(), *zone, datetime.now().strftime("%Y-%m-%d"))
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, f"{scan_id}.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2, default=str)
+        return os.path.relpath(path, cls.get_base_dir()).replace("\\", "/")
+
+    @classmethod
+    def ingest_invoice_scan(cls, user_id: int, image: Any, result: Dict[str, Any]) -> None:
+        """Ảnh phiếu (raw) và kết quả máy đọc (processed). Hỏng thì chỉ ghi cảnh báo, không làm hỏng lượt quét."""
+        scan_id = result.get("scan_id")
+        if not scan_id:
+            return
+        try:
+            meta = {"scan_id": scan_id, "user_id": user_id, "created_at": datetime.now().isoformat()}
+            raw_path = cls._write_json(("raw", "invoice"), scan_id, {**meta, "image": f"{scan_id}.jpg", "data_classification": "RAW_SOURCE"})
+            image.convert("RGB").save(os.path.join(cls.get_base_dir(), os.path.dirname(raw_path), f"{scan_id}.jpg"), "JPEG", quality=85)
+            cls._write_json(("processed", "invoice"), scan_id, {
+                **meta, "status": result.get("status"), "review_reasons": result.get("review_reasons") or [],
+                "ocr": result.get("ocr"), "receipt": result.get("receipt"), "data_classification": "PROCESSED_AI",
+            })
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[DataLake] Không lưu được lượt quét hóa đơn: {e}")
+
+    @classmethod
+    def ingest_invoice_confirmation(cls, user_id: int, draft: Dict[str, Any], final: Dict[str, Any],
+                                    transaction_id: Optional[int]) -> None:
+        """Phiếu người dùng đã duyệt và ghi sổ: nhãn đúng để đối chiếu với bản máy đọc."""
+        scan_id = (draft or {}).get("scan_id")
+        if not scan_id:
+            return
+        try:
+            keys = ("intent", "items", "total_amount", "merchant", "date", "supplier_id", "payment_status", "amount_paid")
+            cls._write_json(("feedback", "invoice"), scan_id, {
+                "scan_id": scan_id, "user_id": user_id, "transaction_id": transaction_id,
+                "draft_items": draft.get("items"), "final": {k: final.get(k) for k in keys if k in final},
+                "created_at": datetime.now().isoformat(), "data_classification": "USER_FEEDBACK",
+            })
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[DataLake] Không lưu được phiếu hóa đơn đã duyệt: {e}")
+
+    # Nhãn admin duyệt + lịch sử xuất: lưu ở data_lake/ (cùng định dạng v1.2)
+    _registry_lock = threading.Lock()
+    VALID_TRAINING_STATUSES = {"PENDING", "READY", "EXPORTED", "TRAINED", "SKIPPED"}
+    _export_history_lock = threading.Lock()
+    MAX_EXPORT_HISTORY = 500
+
+    @classmethod
+    def get_training_registry_path(cls) -> str:
+        cls.init_storage()
+        return os.path.join(cls.get_base_dir(), "training_registry.json")
+
+    @staticmethod
+    def approved_voice_ids(registry: dict) -> set:
+        """
+        Mẫu Admin ĐÃ DUYỆT NHÃN = đủ điều kiện vào tầng Dataset (Gold): có nhãn Admin (ngày gán nhãn / nhãn transcript,
+        intent, entities) hoặc trạng thái huấn luyện READY / EXPORTED / TRAINED, và không bị đánh dấu SKIPPED.
+        Người dùng bấm xác nhận KHÔNG đủ để vào Gold. Một nguồn duy nhất cho danh sách, thẻ thống kê và Tổng quan.
+        """
+        ids = set()
+        for vid, entry in (registry or {}).items():
+            if not str(vid).isdigit() or not isinstance(entry, dict):
+                continue
+            st = str(entry.get("training_status") or "PENDING").upper()
+            if st == "SKIPPED":
+                continue
+            if (
+                entry.get("labeled_at")
+                or entry.get("labeled_transcript")
+                or entry.get("labeled_intent")
+                or entry.get("labeled_entities") is not None
+                or st in ("READY", "EXPORTED", "TRAINED")
+            ):
+                ids.add(int(vid))
+        return ids
+
+    @classmethod
+    def load_training_registry(cls) -> Dict[str, Dict[str, Any]]:
+        path = cls.get_training_registry_path()
+        with cls._registry_lock:
+            if not os.path.exists(path):
+                return {}
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                records = data.get("records") if isinstance(data, dict) else {}
+                return records if isinstance(records, dict) else {}
+            except Exception as e:
+                logger.warning(f"Không thể đọc training_registry.json: {e}")
+                return {}
+
+    @classmethod
+    def _save_training_registry_unlocked(cls, records: Dict[str, Dict[str, Any]]) -> None:
+        path = cls.get_training_registry_path()
+        tmp_path = f"{path}.tmp"
+        payload = {
+            "updated_at": datetime.now().isoformat(),
+            "records": records,
+        }
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, path)
+
+    @classmethod
+    def get_training_meta(cls, voice_id: int, registry: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, Any]:
+        reg = registry if registry is not None else cls.load_training_registry()
+        entry = reg.get(str(voice_id)) or {}
+        return {
+            "training_status": entry.get("training_status") or "PENDING",
+            "trained_version": entry.get("trained_version"),
+            "exported_batch": entry.get("exported_batch"),
+            "labeled_transcript": entry.get("labeled_transcript"),
+            "labeled_intent": entry.get("labeled_intent"),
+            "labeled_entities": entry.get("labeled_entities"),
+            "labeled_region": entry.get("labeled_region"),
+            "label_note": entry.get("label_note"),
+            "labeled_at": entry.get("labeled_at"),
+            "exported_at": entry.get("exported_at"),
+            "trained_at": entry.get("trained_at"),
+            "audio_deleted_at": entry.get("audio_deleted_at"),
+        }
+
+    @classmethod
+    def update_training_label(
+        cls,
+        voice_id: int,
+        labeled_transcript: Optional[str] = None,
+        labeled_intent: Optional[str] = None,
+        labeled_entities: Optional[Dict[str, Any]] = None,
+        labeled_region: Optional[str] = None,
+        training_status: Optional[str] = None,
+        trained_version: Optional[str] = None,
+        label_note: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        path = cls.get_training_registry_path()
+        now_iso = datetime.now().isoformat()
+        with cls._registry_lock:
+            records: Dict[str, Dict[str, Any]] = {}
+            if os.path.exists(path):
+                try:
+                    with open(path, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    if isinstance(data, dict) and isinstance(data.get("records"), dict):
+                        records = data["records"]
+                except Exception:
+                    records = {}
+
+            key = str(voice_id)
+            entry = dict(records.get(key) or {})
+
+            if labeled_transcript is not None:
+                entry["labeled_transcript"] = labeled_transcript.strip()
+            if labeled_intent is not None:
+                entry["labeled_intent"] = labeled_intent.strip() or None
+            if labeled_entities is not None:
+                entry["labeled_entities"] = labeled_entities
+            if labeled_region is not None:
+                entry["labeled_region"] = labeled_region.strip() or None
+            if label_note is not None:
+                entry["label_note"] = label_note.strip() or None
+
+            if training_status is not None:
+                norm_status = training_status.strip().upper()
+                if norm_status in cls.VALID_TRAINING_STATUSES:
+                    entry["training_status"] = norm_status
+                    if norm_status == "TRAINED":
+                        entry["trained_at"] = now_iso
+                        if trained_version:
+                            entry["trained_version"] = trained_version.strip()
+                    elif norm_status == "EXPORTED" and trained_version:
+                        entry["exported_batch"] = trained_version.strip()
+                        entry["exported_at"] = now_iso
+            elif not entry.get("training_status") or entry.get("training_status") == "PENDING":
+                entry["training_status"] = "READY"
+
+            if trained_version is not None and trained_version.strip():
+                if entry.get("training_status") == "TRAINED":
+                    entry["trained_version"] = trained_version.strip()
+                elif entry.get("training_status") == "EXPORTED":
+                    entry["exported_batch"] = trained_version.strip()
+
+            entry["labeled_at"] = now_iso
+            records[key] = entry
+            cls._save_training_registry_unlocked(records)
+            return cls.get_training_meta(voice_id, registry=records)
+
+    @classmethod
+    def bulk_update_training_status(
+        cls,
+        voice_ids: List[int],
+        training_status: str,
+        batch_or_version: Optional[str] = None,
+    ) -> int:
+        norm_status = training_status.strip().upper()
+        if norm_status not in cls.VALID_TRAINING_STATUSES:
+            return 0
+
+        path = cls.get_training_registry_path()
+        now_iso = datetime.now().isoformat()
+        with cls._registry_lock:
+            records: Dict[str, Dict[str, Any]] = {}
+            if os.path.exists(path):
+                try:
+                    with open(path, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    if isinstance(data, dict) and isinstance(data.get("records"), dict):
+                        records = data["records"]
+                except Exception:
+                    records = {}
+
+            updated = 0
+            for vid in voice_ids:
+                key = str(vid)
+                entry = dict(records.get(key) or {})
+                entry["training_status"] = norm_status
+                if norm_status == "EXPORTED":
+                    entry["exported_at"] = now_iso
+                    if batch_or_version:
+                        entry["exported_batch"] = batch_or_version.strip()
+                elif norm_status == "TRAINED":
+                    entry["trained_at"] = now_iso
+                    if batch_or_version:
+                        entry["trained_version"] = batch_or_version.strip()
+                elif batch_or_version:
+                    entry["trained_version"] = batch_or_version.strip()
+                records[key] = entry
+                updated += 1
+
+            cls._save_training_registry_unlocked(records)
+            return updated
+
+    @classmethod
+    def mark_audio_deleted(cls, voice_ids: List[int]) -> int:
+        if not voice_ids:
+            return 0
+        path = cls.get_training_registry_path()
+        now_iso = datetime.now().isoformat()
+        with cls._registry_lock:
+            records: Dict[str, Dict[str, Any]] = {}
+            if os.path.exists(path):
+                try:
+                    with open(path, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    if isinstance(data, dict) and isinstance(data.get("records"), dict):
+                        records = data["records"]
+                except Exception:
+                    records = {}
+
+            for vid in voice_ids:
+                key = str(vid)
+                entry = dict(records.get(key) or {})
+                entry["audio_deleted_at"] = now_iso
+                records[key] = entry
+
+            cls._save_training_registry_unlocked(records)
+            return len(voice_ids)
+
+    @classmethod
+    def remove_training_entries(cls, voice_ids: List[int]) -> int:
+        if not voice_ids:
+            return 0
+        path = cls.get_training_registry_path()
+        with cls._registry_lock:
+            records: Dict[str, Dict[str, Any]] = {}
+            if os.path.exists(path):
+                try:
+                    with open(path, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    if isinstance(data, dict) and isinstance(data.get("records"), dict):
+                        records = data["records"]
+                except Exception:
+                    records = {}
+
+            removed = 0
+            for vid in voice_ids:
+                if records.pop(str(vid), None) is not None:
+                    removed += 1
+            if removed > 0:
+                cls._save_training_registry_unlocked(records)
+            return removed
+
+    @classmethod
+    def delete_record_files(cls, voice_id: int, created_at: Optional[datetime] = None) -> int:
+        """Xóa toàn bộ file snapshot của voice_id trong 4 zone Data Lake."""
+        meta = cls.get_storage_meta(voice_id, created_at)
+        base = cls.get_base_dir()
+        removed = 0
+        for key in ("raw_path", "processed_path", "feedback_path", "dataset_path"):
+            rel = meta.get(key)
+            if not rel:
+                continue
+            abs_path = os.path.join(base, rel.replace("/", os.sep))
+            if os.path.isfile(abs_path):
+                try:
+                    os.remove(abs_path)
+                    removed += 1
+                except Exception as e:
+                    logger.warning(f"Không thể xóa file Data Lake {abs_path}: {e}")
+        return removed
+
+    # =========================================================================
+    # EXPORT HISTORY (JSON ledger trong data_lake/export_history.json)
+    # Lưu lịch sử các lần xuất CSV / ZIP kèm Voice / Training JSONL
+    # =========================================================================
+    _export_history_lock = threading.Lock()
+    MAX_EXPORT_HISTORY = 500
+
+    @classmethod
+    def get_export_history_path(cls) -> str:
+        cls.init_storage()
+        return os.path.join(cls.get_base_dir(), "export_history.json")
+
+    @classmethod
+    def _load_export_history_unlocked(cls) -> List[Dict[str, Any]]:
+        path = cls.get_export_history_path()
+        if not os.path.exists(path):
+            return []
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            items = data.get("items") if isinstance(data, dict) else []
+            return items if isinstance(items, list) else []
+        except Exception as e:
+            logger.warning(f"Không thể đọc export_history.json: {e}")
+            return []
+
+    @classmethod
+    def _save_export_history_unlocked(cls, items: List[Dict[str, Any]]) -> None:
+        path = cls.get_export_history_path()
+        tmp_path = f"{path}.tmp"
+        payload = {
+            "updated_at": datetime.now().isoformat(),
+            "items": items[: cls.MAX_EXPORT_HISTORY],
+        }
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, path)
+
+    @classmethod
+    def append_export_history(cls, entry: Dict[str, Any]) -> Dict[str, Any]:
+        now = datetime.now()
+        record = {
+            "id": entry.get("id") or f"EXP-{int(now.timestamp() * 1000)}",
+            "export_type": entry.get("export_type") or "CSV",
+            "filename": entry.get("filename"),
+            "from_date": entry.get("from_date"),
+            "to_date": entry.get("to_date"),
+            "status_filter": entry.get("status_filter"),
+            "intent_filter": entry.get("intent_filter"),
+            "include_audio": bool(entry.get("include_audio", False)),
+            "record_count": int(entry.get("record_count") or 0),
+            "audio_count": int(entry.get("audio_count") or 0),
+            "voice_ids": list(entry.get("voice_ids") or []),
+            "audio_deleted": bool(entry.get("audio_deleted", False)),
+            "audio_deleted_at": entry.get("audio_deleted_at"),
+            "audio_deleted_count": int(entry.get("audio_deleted_count") or 0),
+            "exported_by_id": entry.get("exported_by_id"),
+            "exported_by_name": entry.get("exported_by_name"),
+            "created_at": entry.get("created_at") or now.isoformat(),
+        }
+        with cls._export_history_lock:
+            items = cls._load_export_history_unlocked()
+            items.insert(0, record)
+            cls._save_export_history_unlocked(items)
+        return record
+
+    @classmethod
+    def list_export_history(cls, limit: int = 50) -> Tuple[List[Dict[str, Any]], int]:
+        with cls._export_history_lock:
+            items = cls._load_export_history_unlocked()
+            total = len(items)
+            return items[:limit], total
+
+    @classmethod
+    def mark_export_history_audio_deleted(
+        cls,
+        export_id: str,
+        deleted_count: int,
+    ) -> Optional[Dict[str, Any]]:
+        if not export_id:
+            return None
+        now_iso = datetime.now().isoformat()
+        with cls._export_history_lock:
+            items = cls._load_export_history_unlocked()
+            updated_item = None
+            for it in items:
+                if isinstance(it, dict) and it.get("id") == export_id:
+                    it["audio_deleted"] = True
+                    it["audio_deleted_at"] = now_iso
+                    it["audio_deleted_count"] = int(deleted_count)
+                    updated_item = it
+                    break
+            if updated_item is not None:
+                cls._save_export_history_unlocked(items)
+            return updated_item
+
+    @classmethod
+    def _read_json(cls, zone: str, scan_id: str, day: str) -> Dict[str, Any]:
+        try:
+            with open(os.path.join(cls.get_base_dir(), zone, "invoice", day, f"{scan_id}.json"), encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
+    @classmethod
+    def list_invoice_scans(cls, page: int = 1, limit: int = 20) -> Dict[str, Any]:
+        """Các lượt quét hóa đơn, mới nhất trước: bản máy đọc và (nếu đã ghi sổ) bản người dùng duyệt."""
+        root = Path(cls.get_base_dir())
+        files = sorted(root.glob("processed/invoice/*/*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        # Phiếu duyệt có thể nằm ở thư mục ngày khác ngày quét (quét đêm, ghi sáng hôm sau)
+        confirmed = {p.stem: p.parent.name for p in root.glob("feedback/invoice/*/*.json")}
+        items = []
+        for path in files[(page - 1) * limit: page * limit]:
+            scan_id, day = path.stem, path.parent.name
+            scan = cls._read_json("processed", scan_id, day)
+            done = cls._read_json("feedback", scan_id, confirmed[scan_id]) if scan_id in confirmed else {}
+            items.append({
+                "scan_id": scan_id, "user_id": scan.get("user_id"), "created_at": scan.get("created_at"),
+                "status": scan.get("status"), "review_reasons": scan.get("review_reasons") or [],
+                "ocr_text": (scan.get("ocr") or {}).get("text"), "confidence": (scan.get("ocr") or {}).get("confidence"),
+                "receipt": scan.get("receipt"), "confirmed": done.get("final"),
+                "transaction_id": done.get("transaction_id"),
+            })
+        return {"items": items, "page": page, "limit": limit, "total": len(files)}
+
+    @classmethod
+    def invoice_image_path(cls, scan_id: str) -> Optional[Path]:
+        return next(Path(cls.get_base_dir()).glob(f"raw/invoice/*/{scan_id}.jpg"), None)
 
     @classmethod
     def _extract_llm_dict(cls, llm_output: Any) -> Dict[str, Any]:

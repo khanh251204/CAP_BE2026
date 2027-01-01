@@ -85,8 +85,8 @@ class LookupService:
     @classmethod
     def lookup(cls, db: Session, user_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
         result = cls._answer(db, user_id, payload)
-        # App hiện kỳ trên thẻ trả lời; công nợ và tồn kho là số hiện tại nên không có kỳ
-        if payload.get("loai") in PERIOD_LOAI:
+        # App hiện kỳ trên thẻ trả lời; tồn kho và công nợ hỏi không kèm thời gian là số hiện tại nên không có kỳ
+        if payload.get("loai") in PERIOD_LOAI or cls._debt_period(payload):
             result["period_label"] = payload.get("period_label")
             period = PeriodService.resolve_period(**(payload.get("period_params") or {}))
             result["period"] = {
@@ -95,6 +95,13 @@ class LookupService:
                 "end": period["period_end"].isoformat(),
             }
         return result
+
+    @staticmethod
+    def _debt_period(payload: Dict[str, Any]) -> bool:
+        """Hỏi danh sách người nợ có kèm mốc thời gian ("hôm nay có bao nhiêu người nợ")."""
+        loai = payload.get("loai")
+        ranking = loai == "xep_hang_no" or (loai == "no_ncc" and not payload.get("supplier"))
+        return ranking and bool(payload.get("period_said"))
 
     @classmethod
     def _answer(cls, db: Session, user_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -106,13 +113,13 @@ class LookupService:
         if loai == "thu_no":
             return cls._debt_collected(db, user_id, payload)
         if loai == "xep_hang_no":
-            return cls._debt_ranking(db, user_id, "RECEIVABLE")
+            return cls._debt_ranking(db, user_id, "RECEIVABLE", payload)
         if loai == "no_mot_nguoi":
             return cls._debt_of_person(db, user_id, payload.get("customer") or payload.get("supplier"), "RECEIVABLE")
         if loai == "no_ncc":
             if payload.get("supplier"):
                 return cls._debt_of_person(db, user_id, payload["supplier"], "PAYABLE")
-            return cls._debt_ranking(db, user_id, "PAYABLE")
+            return cls._debt_ranking(db, user_id, "PAYABLE", payload)
         if loai == "ton_kho":
             if payload.get("stock_view") == "in_stock":
                 return cls._in_stock(db, user_id)
@@ -260,7 +267,8 @@ class LookupService:
         return Customer, Customer.customer_id, Customer.customer_name, Debt.customer_id
 
     @classmethod
-    def _open_debts(cls, db: Session, user_id: int, direction: str, ids: Optional[List[int]] = None):
+    def _open_debts(cls, db: Session, user_id: int, direction: str, ids: Optional[List[int]] = None,
+                    between: Optional[Tuple[Any, Any]] = None):
         model, pk, name, fk = cls._partner(direction)
         remaining = func.coalesce(func.sum(Debt.remaining_debt), 0)
         query = (
@@ -273,15 +281,23 @@ class LookupService:
         )
         if ids is not None:
             query = query.filter(pk.in_(ids))
+        if between:
+            # Ngày phát sinh khoản nợ là ngày giao dịch; nợ nhập tay không có giao dịch thì lấy ngày tạo
+            day = func.coalesce(Transaction.transaction_date, Debt.created_at)
+            query = query.outerjoin(Transaction, Debt.transaction_id == Transaction.transaction_id).filter(day.between(*between))
         return query.group_by(pk, name).order_by(remaining.desc(), pk).all()
 
     @classmethod
-    def _debt_ranking(cls, db: Session, user_id: int, direction: str) -> Dict[str, Any]:
-        rows = cls._open_debts(db, user_id, direction)
+    def _debt_ranking(cls, db: Session, user_id: int, direction: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        within = cls._debt_period(payload)
+        between = cls._bounds(payload.get("period_params") or {}) if within else None
+        rows = cls._open_debts(db, user_id, direction, between=between)
         total = sum((Decimal(str(r[2])) for r in rows), Decimal("0"))
         people = [{"id": r[0], "name": r[1], "remaining": float(r[2])} for r in rows[:TOP_LIMIT]]
         payable = direction == "PAYABLE"
         data = {"direction": direction, "people": people, "total": float(total), "count": len(rows)}
+        if within:
+            return _ok(cls._new_debt_message(db, user_id, payable, payload, people, len(rows), total), **data)
         if not rows:
             return _ok("Bạn không nợ nhà cung cấp nào." if payable else "Không có khách nào đang nợ.", **data)
         listed = "; ".join(f"{i}. {p['name']} {_money(p['remaining'])}" for i, p in enumerate(people, 1))
@@ -290,6 +306,25 @@ class LookupService:
             else f"Có {len(rows)} khách đang nợ, tổng {_money(total)}"
         )
         return _ok(f"{head}. Nhiều nhất: {listed}.", **data)
+
+    @classmethod
+    def _new_debt_message(cls, db: Session, user_id: int, payable: bool, payload: Dict[str, Any],
+                          people: List[Dict[str, Any]], count: int, total: Decimal) -> str:
+        """Người nợ mới trong kỳ (phần còn thiếu), kèm tổng đang nợ cả cũ lẫn mới."""
+        label = payload.get("period_label") or "Hôm nay"
+        kind = "nhà cung cấp" if payable else "khách"
+        if count:
+            listed = "; ".join(f"{i}. {p['name']} {_money(p['remaining'])}" for i, p in enumerate(people, 1))
+            head = f"bạn nợ mới {count} {kind}" if payable else f"có {count} khách nợ mới"
+            message = f"{label}: {head}, còn thiếu {_money(total)}. {listed}."
+        else:
+            message = f"{label}: " + ("bạn không nợ mới nhà cung cấp nào." if payable else "không có khách nào nợ mới.")
+        every = cls._open_debts(db, user_id, "PAYABLE" if payable else "RECEIVABLE")
+        if not every:
+            return message
+        owed = sum((Decimal(str(r[2])) for r in every), Decimal("0"))
+        head = f"bạn đang nợ {len(every)} {kind}" if payable else f"{len(every)} khách đang nợ"
+        return f"{message} Tính cả nợ cũ: {head}, tổng {_money(owed)}."
 
     @classmethod
     def _debt_of_person(cls, db: Session, user_id: int, name: str, direction: str) -> Dict[str, Any]:

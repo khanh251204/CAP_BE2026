@@ -133,6 +133,8 @@ def subscribe_demo(
     amount = base_price * PRICE_MONTHS[body.billing_cycle]
     days = DURATION_DAYS[body.billing_cycle]
     order_id = f"DEMO-{datetime.now():%y%m%d}-{uuid4().hex[:8].upper()}"
+    before = ai.get_user_ai_config(user_id, db=db)
+    renewing = before.plan_code == code and before.subscription_status != "EXPIRED"
 
     updated = ai.set_user_ai_feature(
         db=db,
@@ -141,6 +143,7 @@ def subscribe_demo(
         note=f"Thanh toán mô phỏng (không thu tiền) | {order_id}",
         admin_id=user_id,
         duration_days=days,
+        extend=True,  # mua lại gói còn hạn thì cộng tiếp, không mất ngày đã trả
     )
     if not updated:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy tài khoản")
@@ -166,7 +169,7 @@ def subscribe_demo(
     )
     return {
         "success": True,
-        "message": f"Đã mở {plan['name']} (thanh toán mô phỏng, không trừ tiền)",
+        "message": f"Đã {'gia hạn' if renewing else 'mở'} {plan['name']} (thanh toán mô phỏng, không trừ tiền)",
         "data": {
             "order_id": order_id,
             "amount_vnd": amount,

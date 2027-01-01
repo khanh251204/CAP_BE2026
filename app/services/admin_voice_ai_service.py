@@ -1,5 +1,5 @@
 import json
-from typing import Optional, Dict, Any, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
@@ -40,33 +40,127 @@ class AdminVoiceAiService:
             return int(round(processing_time))
         return int(round(processing_time * 1000))
 
+    @staticmethod
+    def prefetch_correction_context(db: Session, records: List[VoiceRecord]) -> Dict[str, Any]:
+        """Nạp theo lô mọi dữ liệu _detect_user_correction cần cho danh sách records (vài truy vấn thay vì vài truy vấn mỗi dòng)."""
+        from sqlalchemy.orm import joinedload
+        from app.models.user_correction_model import UserCorrection
+
+        voice_ids = [r.voice_id for r in records if r.voice_id]
+        tx_ids = list({r.transaction_id for r in records if r.transaction_id})
+        ctx: Dict[str, Any] = {
+            "records": {r.voice_id: r for r in records},
+            "corrections_by_voice": {},
+            "corrections_by_tx": {},
+            "transactions": {},
+            "details_by_tx": {},
+        }
+        chunk = 500
+        try:
+            for i in range(0, len(voice_ids), chunk):
+                rows = (
+                    db.query(UserCorrection.voice_record_id, UserCorrection.diff)
+                    .filter(UserCorrection.voice_record_id.in_(voice_ids[i:i + chunk]))
+                    .order_by(UserCorrection.id.desc())
+                    .all()
+                )
+                for vid, diff in rows:
+                    if vid not in ctx["corrections_by_voice"]:
+                        ctx["corrections_by_voice"][vid] = diff  # bản ghi mới nhất, như .first() cũ
+            for i in range(0, len(tx_ids), chunk):
+                rows = (
+                    db.query(UserCorrection.transaction_id, UserCorrection.diff)
+                    .filter(UserCorrection.transaction_id.in_(tx_ids[i:i + chunk]))
+                    .order_by(UserCorrection.id.desc())
+                    .all()
+                )
+                for tid, diff in rows:
+                    if tid not in ctx["corrections_by_tx"]:
+                        ctx["corrections_by_tx"][tid] = diff  # bản ghi mới nhất, như .first() cũ
+        except Exception:
+            pass
+        for i in range(0, len(tx_ids), chunk):
+            part = tx_ids[i:i + chunk]
+            for tx in db.query(Transaction).filter(Transaction.transaction_id.in_(part)).all():
+                ctx["transactions"][tx.transaction_id] = tx
+            details = (
+                db.query(TransactionDetail)
+                .options(joinedload(TransactionDetail.product))
+                .filter(TransactionDetail.transaction_id.in_(part))
+                .order_by(TransactionDetail.detail_id.asc())
+                .all()
+            )
+            for d in details:
+                ctx["details_by_tx"].setdefault(d.transaction_id, d)
+        return ctx
+
     @classmethod
     def _detect_user_correction(
         cls,
         llm_data: Dict[str, Any],
         transaction: Optional[Transaction],
         db: Session,
-        voice_id: Optional[int] = None
+        voice_id: Optional[int] = None,
+        prefetch: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
+        # prefetch: dữ liệu đã nạp theo lô (xem prefetch_correction_context) để xuất hàng loạt
+        # không phải truy vấn DB từng dòng. Thiếu prefetch thì truy vấn như cũ.
         # 0. Kiểm tra trực tiếp bảng User_Correction trong MySQL
-        try:
-            from app.models.user_correction_model import UserCorrection
-            query = db.query(UserCorrection)
-            corr_rec = None
-            if voice_id:
-                corr_rec = query.filter(UserCorrection.voice_record_id == voice_id).order_by(UserCorrection.id.desc()).first()
-            if not corr_rec and transaction:
-                corr_rec = query.filter(UserCorrection.transaction_id == transaction.transaction_id).order_by(UserCorrection.id.desc()).first()
-            if corr_rec and corr_rec.diff:
-                return corr_rec.diff
-        except Exception:
-            pass
+        if prefetch is not None:
+            corr_diff = prefetch["corrections_by_voice"].get(voice_id) if voice_id else None
+            if not corr_diff and transaction:
+                corr_diff = prefetch["corrections_by_tx"].get(transaction.transaction_id)
+            if corr_diff:
+                return corr_diff
+        else:
+            try:
+                from app.models.user_correction_model import UserCorrection
+                query = db.query(UserCorrection)
+                corr_rec = None
+                if voice_id:
+                    corr_rec = query.filter(UserCorrection.voice_record_id == voice_id).order_by(UserCorrection.id.desc()).first()
+                if not corr_rec and transaction:
+                    corr_rec = query.filter(UserCorrection.transaction_id == transaction.transaction_id).order_by(UserCorrection.id.desc()).first()
+                if corr_rec and corr_rec.diff:
+                    return corr_rec.diff
+            except Exception:
+                pass
 
         # 1. Nếu llm_data đã lưu rõ user correction từ Human-in-the-Loop
         if "correction" in llm_data and isinstance(llm_data["correction"], dict):
             return llm_data["correction"]
         if "user_correction" in llm_data and isinstance(llm_data["user_correction"], dict):
             return llm_data["user_correction"]
+
+        # 1b. Kiểm tra file feedback JSON trong Data Lake (nếu DB chưa có hoặc gọi độc lập)
+        vr: Optional[VoiceRecord] = None
+        if voice_id and db is not None:
+            try:
+                if prefetch is not None:
+                    vr = prefetch["records"].get(voice_id)
+                else:
+                    vr = db.query(VoiceRecord).filter(VoiceRecord.voice_id == voice_id).first()
+                if vr:
+                    from app.services.data_lake_service import DataLakeService
+                    meta = DataLakeService.get_storage_meta(voice_id, vr.created_at)
+                    fb_rel = meta.get("feedback_path")
+                    if fb_rel:
+                        import os
+                        fb_abs = os.path.join(DataLakeService.get_base_dir(), fb_rel)
+                        if os.path.exists(fb_abs):
+                            with open(fb_abs, "r", encoding="utf-8") as f:
+                                fb_json = json.load(f)
+                            corr_obj = fb_json.get("correction") or fb_json.get("diff")
+                            if isinstance(corr_obj, dict) and (corr_obj.get("ai") or corr_obj.get("correction")):
+                                return corr_obj
+            except Exception:
+                pass
+
+        if not transaction and vr and vr.transaction_id and db is not None:
+            if prefetch is not None:
+                transaction = prefetch["transactions"].get(vr.transaction_id)
+            else:
+                transaction = db.query(Transaction).filter(Transaction.transaction_id == vr.transaction_id).first()
 
         if not transaction:
             return None
@@ -77,9 +171,12 @@ class AdminVoiceAiService:
             return None
 
         # Lấy TransactionDetail đầu tiên của transaction nếu có
-        detail = db.query(TransactionDetail).filter(
-            TransactionDetail.transaction_id == transaction.transaction_id
-        ).first()
+        if prefetch is not None:
+            detail = prefetch["details_by_tx"].get(transaction.transaction_id)
+        else:
+            detail = db.query(TransactionDetail).filter(
+                TransactionDetail.transaction_id == transaction.transaction_id
+            ).first()
 
         diff_ai: Dict[str, Any] = {}
         diff_corr: Dict[str, Any] = {}
@@ -231,6 +328,7 @@ class AdminVoiceAiService:
             )
 
         # 8. Processing Metadata
+        from app.utils.voice_timing import split_times, stt_model_name
         proc_status = (record.status or llm_data.get("status") or "SUCCESS").lower()
         proc_time_ms = cls._normalize_processing_time_ms(record.processing_time)
         ai_meta = llm_data.get("_ai_metadata") if isinstance(llm_data.get("_ai_metadata"), dict) else {}
@@ -243,6 +341,8 @@ class AdminVoiceAiService:
         processing_obj = AdminVoiceAiResultProcessing(
             status=proc_status,
             processing_time_ms=proc_time_ms,
+            **split_times(llm_data),
+            stt_model=stt_model_name(llm_data),
             provider=provider,
             model=model,
             model_version=model_ver,

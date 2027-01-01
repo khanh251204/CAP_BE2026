@@ -192,6 +192,19 @@ def training_filter(db: Session):
     )
 
 
+def training_filter(db: Session):
+    """Điều kiện SQL trên Voice_Record: chỉ bản ghi được phép xuất đi huấn luyện. None = chưa đăng điều khoản, không lọc."""
+    doc = _current_or_none(db, VOICE_DATA)
+    if doc is None:
+        return None
+    ids = _training_user_ids(db, doc.document_id)
+    return or_(
+        VoiceRecord.user_id.in_(ids),
+        and_(VoiceRecord.user_id.is_(None),
+             VoiceRecord.transaction_id.in_(select(Transaction.transaction_id).where(Transaction.user_id.in_(ids)))),
+    )
+
+
 # ---------------------------------------------------------------- Quản trị
 def admin_list(db: Session) -> Dict[str, Any]:
     docs = db.query(LegalDocument).order_by(LegalDocument.document_id.desc()).all()

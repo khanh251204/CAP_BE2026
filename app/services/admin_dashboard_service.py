@@ -20,6 +20,7 @@ from app.models.user_model import User
 from app.models.transaction_model import Transaction
 from app.models.voice_record_model import VoiceRecord
 from app.services.period_service import PeriodService
+from app.utils.voice_timing import KEY as TIMING_KEY, get_timing
 
 
 class AdminDashboardService:
@@ -105,6 +106,7 @@ class AdminDashboardService:
             "success": int(voice_p_res.success or 0) if voice_p_res else 0,
             "failed": int(voice_p_res.failed or 0) if voice_p_res else 0,
             "pending_review": int(voice_p_res.pending_review or 0) if voice_p_res else 0,
+            **cls._latency_summary(db, start_dt, end_dt, user_id),
         }
 
         # Voice processing trend (Group by ngày)
@@ -264,6 +266,53 @@ class AdminDashboardService:
                 "transaction_count": int(total_tx),
                 "voice_processing_count": int(system_kpis["total_voice_processing"]),
             },
+        }
+
+    @staticmethod
+    def _latency_summary(db: Session, start_dt: datetime, end_dt: datetime, user_id: Optional[int]) -> Dict[str, Any]:
+        """Thời gian STT / NLP trung bình trong kỳ. Chỉ tính câu có số đo riêng, câu cũ không đoán."""
+        # Chỉ lấy hai khóa cần dùng trong JSON, không kéo cả llm_output của mọi câu
+        query = db.query(VoiceRecord.llm_output[TIMING_KEY], VoiceRecord.llm_output["model"]).filter(
+            VoiceRecord.created_at >= start_dt, VoiceRecord.created_at <= end_dt, VoiceRecord.llm_output.isnot(None)
+        )
+        if user_id is not None:
+            query = query.filter(VoiceRecord.user_id == user_id)
+
+        stt, nlp, total = [], [], []
+        by_model: Dict[str, List[float]] = {}
+        for raw, model in query.all():
+            timing = get_timing({TIMING_KEY: raw})
+            if timing.get("stt_ms"):
+                stt.append(timing["stt_ms"])
+            if timing.get("nlp_ms"):
+                nlp.append(timing["nlp_ms"])
+                by_model.setdefault(str(model or "Không rõ"), []).append(timing["nlp_ms"])
+            if timing.get("total_ms") and timing.get("stt_ms"):
+                total.append(timing["total_ms"])
+
+        from app.services.groq_service import groq_service
+
+        active = groq_service.analysis_model
+        models = []
+        for model, values in by_model.items():
+            values.sort()
+            n, mid = len(values), len(values) // 2
+            models.append({
+                "model": model,
+                "samples": n,
+                "avg_nlp_ms": round(sum(values) / n, 1),
+                "p50_nlp_ms": round(values[mid] if n % 2 else (values[mid - 1] + values[mid]) / 2, 1),
+                "p95_nlp_ms": round(values[-(-95 * n // 100) - 1], 1),
+                "is_active": model == active,
+            })
+        models.sort(key=lambda m: (not m["is_active"], -m["samples"]))
+
+        def avg(values: list) -> Optional[float]:
+            return round(sum(values) / len(values), 1) if values else None
+
+        return {
+            "avg_stt_ms": avg(stt), "avg_nlp_ms": avg(nlp), "avg_total_ms": avg(total),
+            "stt_samples": len(stt), "nlp_samples": len(nlp), "latency_by_model": models,
         }
 
     # ========================================

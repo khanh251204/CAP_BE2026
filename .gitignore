@@ -64,6 +64,9 @@ test_api/
 # Data Lake (Keep directory skeleton, ignore runtime generated data)
 # ========================================
 data_lake/**/*.json
+# Ảnh hóa đơn người dùng quét: không được lên git
+data_lake/**/invoice/
+data_lake/exports/
 
 # Vector DB cũ (không còn dùng, chuẩn hóa bằng regex/từ điển)
 app/ai/rag/chroma_db/

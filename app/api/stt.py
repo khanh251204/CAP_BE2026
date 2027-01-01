@@ -22,12 +22,12 @@ from app.services.audio import (
     ALLOWED_EXTENSIONS
 )
 from app.ai.stt.zipformer_service import auto_stt_service
-from app.services.groq_service import groq_service
 from app.services.gemini_service import gemini_service
 from app.services.system_log_service import log_event
 from app.services.data_consent_service import require_data_consent
 from app.services.legal_service import require_voice_consent
 from app.services.ai_usage_service import require_ai_quota
+from app.utils.voice_timing import with_stt_timing
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +35,14 @@ router = APIRouter(tags=["Speech to Text"])
 
 MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024  # 25 MB
 pipeline = AudioPipeline()
+
+
+def _transcribe(transcribe_func, wav_path: str) -> tuple[str, dict]:
+    """(câu chữ, model STT đã chạy) để ghi đúng tên model vào Voice_Record."""
+    if transcribe_func == auto_stt_service.transcribe:
+        return auto_stt_service.transcribe_with_engine(wav_path)
+    model = getattr(gemini_service, "transcription_model", None) or "gemini"
+    return transcribe_func(wav_path), {"provider": "Gemini", "model": model, "version": model}
 
 
 async def _run_stt_pipeline(
@@ -112,34 +120,22 @@ async def _run_stt_pipeline(
 
         # 4. Gửi file WAV đã lọc sạch tới Transcription Service
         stt_start = time.time()
-        transcribed_text = await asyncio.to_thread(
-            transcribe_func,
-            processed_wav_path
-        )
+        transcribed_text, stt_meta = await asyncio.to_thread(_transcribe, transcribe_func, processed_wav_path)
         stt_latency = time.time() - stt_start
         total_time = time.time() - start_time
         logger.info(f"{service_name} transcription completed in {stt_latency:.3f}s. Total pipeline time: {total_time:.3f}s")
 
-        # 5. Phân tích LLM trích xuất Intent và Thực thể
-        llm_output: Optional[dict] = None
-        extracted_intent: Optional[str] = None
-        if transcribed_text:
-            try:
-                llm_output = await asyncio.to_thread(groq_service.analyze_transaction, transcribed_text)
-                if isinstance(llm_output, dict):
-                    extracted_intent = llm_output.get("intent")
-            except Exception as le:
-                logger.warning(f"Lỗi khi phân tích LLM cho transcript: {le}")
-
-        # 6. Upload Cloudinary và tạo Voice_Record trong cơ sở dữ liệu (theo erd_new.md, trừ confidence)
+        # 5. Upload Cloudinary và tạo Voice_Record trong cơ sở dữ liệu (theo erd_new.md, trừ confidence)
         audio_url: Optional[str] = None
         voice_id: Optional[int] = None
+        upload_start = time.time()
         try:
             from app.services.cloudinary_service import upload_voice_audio
             c_res = await asyncio.to_thread(upload_voice_audio, content, filename)
             audio_url = c_res.get("secure_url") or c_res.get("url")
         except Exception as ce:
             logger.warning(f"Lỗi khi upload Cloudinary cho STT: {ce}")
+        upload_time = time.time() - upload_start
 
         if db is not None:
             try:
@@ -150,8 +146,7 @@ async def _run_stt_pipeline(
                     user_id=user_id,
                     audio_url=audio_url,
                     transcript=transcribed_text,
-                    intent=extracted_intent,
-                    llm_output=llm_output,
+                    llm_output=with_stt_timing(preprocess_time + stt_latency, total_time, upload_time, stt_meta),
                     confidence=None,
                     processing_time=round(total_time, 3),
                     status="PROCESSING"
@@ -166,8 +161,9 @@ async def _run_stt_pipeline(
             "text": transcribed_text,
             "voice_id": voice_id,
             "audio_url": audio_url,
-            "intent": extracted_intent,
-            "llm_output": llm_output
+            # Không gọi AI ở đây: app gửi câu sang /agent/messages ngay sau. Giữ hai khóa cho app cũ.
+            "intent": None,
+            "llm_output": None
         }
 
     except NoSpeechError:

@@ -8,6 +8,7 @@ app bắt buộc gửi lại items đã sửa, và backend kiểm lại từng d
 """
 import logging
 import re
+import uuid
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -20,7 +21,14 @@ from app.ai.ocr.receipt_parser import parse_receipt
 from app.ai.ocr.text_utils import extract_total, numbers, strip_accents
 from app.models.product_model import Product
 from app.repositories.inventory.inventory_lookup_repo import AmbiguousMatchError, InventoryLookupRepository
-from app.services.new_product_service import FLOW_PURCHASE, NEW_PRODUCT_KEY, build_spec, default_product_type
+from app.services.new_product_service import (
+    FLOW_PURCHASE,
+    FLOW_SALE,
+    NEW_PRODUCT_KEY,
+    build_spec,
+    can_create_on_flow,
+    default_product_type,
+)
 from app.services.sales_policy import get_user_business_type
 from app.services.session_store_service import SessionStoreService
 
@@ -106,6 +114,17 @@ def _draft_payload(parsed: Dict[str, Any], text: str, business_type: Optional[st
     }
 
 
+def as_sale(db: Session, user_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Phiếu quét người dùng chọn là hóa đơn BÁN: hàng mới chỉ được thêm khi loại hình cho phép (quán, dịch vụ)."""
+    sale = {k: v for k, v in payload.items() if k != NEW_PRODUCT_KEY}
+    business_type = get_user_business_type(db, user_id)
+    if can_create_on_flow(FLOW_SALE, business_type):
+        sale[NEW_PRODUCT_KEY] = build_spec(
+            name="", unit=None, sale_price=None,
+            product_type=default_product_type(FLOW_SALE, business_type), price_from_item=True)
+    return sale
+
+
 def check_image(image_bytes: bytes, allow_low_quality: bool = False) -> Tuple[Any, Dict[str, Any], Optional[Dict[str, Any]]]:
     """
     Bước nhanh (< 1 giây), chạy ngay trong request: đọc ảnh + cổng chất lượng.
@@ -147,8 +166,10 @@ def process_image(user_id: int, image: Any, quality: Dict[str, Any], db: Session
         ocr.get("latency_ms"),
     )
 
+    scan_id = uuid.uuid4().hex  # nối ảnh, kết quả đọc và phiếu đã duyệt trong data lake
     result: Dict[str, Any] = {
         "intent": INTENT,
+        "scan_id": scan_id,
         "quality": quality,
         "ocr": {
             "text": text,
@@ -183,6 +204,7 @@ def process_image(user_id: int, image: Any, quality: Dict[str, Any], db: Session
     if items:
         bt = get_user_business_type(db, user_id)
         payload = _draft_payload(parsed, text, business_type=bt)
+        payload["scan_id"] = scan_id
         SessionStoreService.save_confirmation(
             session_key=user_id,
             data={"intent": INTENT, "payload": payload, "input_method": "MANUAL"},

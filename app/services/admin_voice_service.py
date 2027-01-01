@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.configs.api_prefix import API_PREFIX
 from app.repositories.admin_voice_repository import AdminVoiceRepository
+from app.utils.voice_timing import split_times, stt_model_name
 from app.schemas.admin_voice_schema import (
     AdminVoiceListResponse,
     AdminVoiceListItem,
@@ -123,6 +124,7 @@ class AdminVoiceService:
                     transaction_id=record.transaction_id or (transaction.transaction_id if transaction else None),
                     audio_url=audio_url,
                     processing_time_ms=processing_time_ms,
+                    **split_times(llm_data),
                     input_tokens=tok["input_tokens"] if tok else None,
                     output_tokens=tok["output_tokens"] if tok else None,
                     total_tokens=tok["total_tokens"] if tok else None,
@@ -257,6 +259,8 @@ class AdminVoiceService:
         processing_obj = AdminVoiceDetailProcessing(
             status=resolved_status,
             processing_time_ms=processing_time_ms,
+            **split_times(llm_data),
+            stt_model=stt_model_name(llm_data),
             provider=provider,
             model=model,
             model_version=model_ver,

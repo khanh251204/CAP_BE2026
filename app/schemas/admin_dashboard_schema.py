@@ -34,6 +34,15 @@ class AdminVoiceProcessingSummary(BaseModel):
     success: int = Field(0, description="Số lượt thành công trong kỳ")
     failed: int = Field(0, description="Số lượt thất bại trong kỳ")
     pending_review: int = Field(0, description="Số lượt chờ duyệt/xử lý trong kỳ")
+    avg_stt_ms: Optional[float] = Field(None, description="Thời gian nhận giọng nói trung bình (ms)")
+    avg_nlp_ms: Optional[float] = Field(None, description="Thời gian AI phân tích câu trung bình (ms)")
+    avg_total_ms: Optional[float] = Field(None, description="Tổng thời gian server trung bình, gồm cả tải file ghi âm (ms)")
+    stt_samples: int = Field(0, description="Số câu có đo STT")
+    nlp_samples: int = Field(0, description="Số câu có đo NLP")
+    latency_by_model: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        description="Thời gian NLP theo model: model, samples, avg/p50/p95_nlp_ms, is_active (model đang chạy)",
+    )
 
 
 class AdminVoiceProcessingTrendItem(BaseModel):

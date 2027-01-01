@@ -35,6 +35,18 @@ class FCMService:
             return False
 
     @classmethod
+    def unregister_device_token(cls, user_id: str | int, fcm_token: str) -> bool:
+        """Xóa token của máy khi đăng xuất."""
+        if not user_id or not fcm_token:
+            return False
+        try:
+            db.collection("user_fcm_tokens").document(f"{user_id}_{fcm_token[-16:]}").delete()
+            return True
+        except Exception as e:
+            logger.warning(f"[FCM] Không thể xóa device token của user {user_id}: {e}")
+            return False
+
+    @classmethod
     def get_user_tokens(cls, user_id: str | int) -> List[str]:
         """Lấy tất cả FCM tokens của một User."""
         str_user_id = str(user_id)

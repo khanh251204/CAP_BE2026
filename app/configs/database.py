@@ -1,5 +1,8 @@
 import logging
+import time
 from sqlalchemy import create_engine, text
+from sqlalchemy import event
+from sqlalchemy.exc import DisconnectionError
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 
 from app.configs.settings import settings
@@ -8,6 +11,8 @@ logger = logging.getLogger(__name__)
 
 DATABASE_URL = settings.MYSQL_TRACKER_URL
 
+# Chỉ ping kiểm tra connection nếu đã rảnh >= 60 giây (tránh tốn +45ms RTT cho mọi checkout)
+_IDLE_PING_THRESHOLD_SECONDS = 60.0
 
 engine = create_engine(
     DATABASE_URL,
@@ -15,12 +20,41 @@ engine = create_engine(
         "ssl": {
             "check_hostname": False,
             "cert_reqs": 0
-        }
+        },
+        "connect_timeout": 10,
     },
-    pool_pre_ping=True,
-    pool_recycle=300,
+    pool_size=15,
+    max_overflow=20,
+    pool_use_lifo=True,
+    pool_pre_ping=False,
+    pool_recycle=1800,
     pool_timeout=30.0
 )
+
+# Đếm truy vấn DB trong một lần phân tích AI (ngoài đoạn đo thì không đếm)
+from app.utils.db_timing import install as _install_db_timing  # noqa: E402
+_install_db_timing(engine)
+
+
+@event.listens_for(engine, "checkin")
+def _mark_connection_last_used(dbapi_connection, connection_record):
+    connection_record.info["last_used"] = time.monotonic()
+
+
+@event.listens_for(engine, "checkout")
+def _ping_idle_connection(dbapi_connection, connection_record, connection_proxy):
+    last_used = connection_record.info.get("last_used")
+    if last_used is not None and (time.monotonic() - last_used) >= _IDLE_PING_THRESHOLD_SECONDS:
+        try:
+            cursor = dbapi_connection.cursor()
+            try:
+                cursor.execute("SELECT 1")
+                cursor.fetchall()
+            finally:
+                cursor.close()
+        except Exception as err:
+            logger.warning(f"[DB Pool] Phát hiện kết nối idle bị ngắt, tự động tạo lại: {err}")
+            raise DisconnectionError("Stale DB connection detected on checkout")
 
 
 # SQLAlchemy Base cho Models

@@ -91,6 +91,16 @@ def register_fcm_token(
         "message": "Đã lưu FCM device token thành công" if success else "Lưu token thất bại"
     }
 
+# UNREGISTER FCM TOKEN (khi đăng xuất)
+@router.post("/users/me/devices/unregister")
+def unregister_fcm_token(
+    data: FCMTokenRegisterSchema,
+    payload: dict = Depends(authenticate_user)
+):
+    from app.services.fcm_service import FCMService
+    return {"success": FCMService.unregister_device_token(str(payload.get("sub")), data.fcmToken)}
+
+
 # DELETE ALL (của user hiện tại)
 @router.delete("/notifications")
 def delete_all_notifications(

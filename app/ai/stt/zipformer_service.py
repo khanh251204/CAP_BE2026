@@ -31,6 +31,10 @@ class ZipformerService:
     def _files(self) -> dict:
         return {part: next(iter(sorted(self._dir.glob(f"{part}*.onnx"))), None) for part in PARTS}
 
+    @property
+    def model_name(self) -> str:
+        return self._dir.name
+
     def is_installed(self) -> bool:
         return (self._dir / "tokens.txt").exists() and all(self._files().values())
 
@@ -88,14 +92,19 @@ class AutoSttService:
         return settings.STT_ENGINE != "groq" and zipformer_service.is_installed()
 
     def transcribe(self, file_path: str) -> str:
+        return self.transcribe_with_engine(file_path)[0]
+
+    def transcribe_with_engine(self, file_path: str) -> tuple[str, dict]:
+        """(câu chữ, model đã thật sự nhận giọng nói) — Zipformer lỗi giữa chừng thì là Groq Whisper."""
+        from app.ai.version import GROQ_STT, zipformer_stt
         from app.services.groq_service import groq_service
 
         if self.uses_zipformer():
             try:
-                return zipformer_service.transcribe(file_path)
+                return zipformer_service.transcribe(file_path), zipformer_stt(zipformer_service.model_name)
             except Exception as e:
                 logger.error(f"[STT] Zipformer lỗi, chuyển sang Groq Whisper: {e}", exc_info=True)
-        return groq_service.transcribe(file_path)
+        return groq_service.transcribe(file_path), dict(GROQ_STT)
 
 
 auto_stt_service = AutoSttService()

@@ -1,7 +1,82 @@
 import io
+import re
+from urllib.parse import urlparse
 from typing import Dict, Any, Optional
 import cloudinary.uploader
 from app.configs.cloudinary_config import CLOUDINARY_NAME
+
+
+def extract_cloudinary_public_id(url: str) -> Optional[str]:
+    """
+    Trích xuất public_id từ Cloudinary URL, ví dụ:
+    https://res.cloudinary.com/<cloud>/video/upload/v1700000/voice_cashbook/audio/abc.wav
+    -> voice_cashbook/audio/abc
+    """
+    if not url or "cloudinary.com" not in url:
+        return None
+    try:
+        parsed = urlparse(url)
+        path = parsed.path or ""
+        # Tìm đoạn sau /upload/
+        marker = "/upload/"
+        idx = path.find(marker)
+        if idx == -1:
+            return None
+        rest = path[idx + len(marker):].lstrip("/")
+        # Bỏ version prefix v123456789/ nếu có
+        rest = re.sub(r"^v\d+/", "", rest)
+        # Bỏ phần đuôi mở rộng (.wav, .mp3, .m4a, .webm...)
+        public_id = re.sub(r"\.[a-zA-Z0-9]+$", "", rest)
+        return public_id or None
+    except Exception:
+        return None
+
+
+def delete_voice_audio_by_url(audio_url: str) -> Dict[str, Any]:
+    """
+    Xóa file audio trên Cloudinary từ secure_url/url để tiết kiệm dung lượng lưu trữ.
+    Thử resource_type='video' (Cloudinary lưu audio dưới dạng video), fallback sang 'raw'.
+    """
+    public_id = extract_cloudinary_public_id(audio_url)
+    if not public_id:
+        return {
+            "success": False,
+            "skipped": True,
+            "reason": "URL không phải Cloudinary hợp lệ",
+            "public_id": None,
+        }
+
+    if not CLOUDINARY_NAME:
+        return {
+            "success": False,
+            "skipped": True,
+            "reason": "Chưa cấu hình CLOUDINARY_NAME",
+            "public_id": public_id,
+        }
+
+    try:
+        res = cloudinary.uploader.destroy(public_id, resource_type="video", invalidate=True)
+        result_status = res.get("result") if isinstance(res, dict) else None
+        if result_status == "not found":
+            res_raw = cloudinary.uploader.destroy(public_id, resource_type="raw", invalidate=True)
+            raw_status = res_raw.get("result") if isinstance(res_raw, dict) else None
+            if raw_status == "ok":
+                return {"success": True, "result": "ok", "resource_type": "raw", "public_id": public_id}
+            # Đã không tồn tại trên Cloudinary cũng coi như đã dọn sạch
+            return {"success": True, "result": "not found", "resource_type": "video", "public_id": public_id}
+
+        return {
+            "success": result_status == "ok",
+            "result": result_status,
+            "resource_type": "video",
+            "public_id": public_id,
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "error": str(e),
+            "public_id": public_id,
+        }
 
 
 def upload_image(file_bytes: bytes, filename: str, folder: str) -> Dict[str, Any]:

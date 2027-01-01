@@ -40,12 +40,12 @@ def _groups(row: StoreMember) -> List[str]:
     return [k for k in GROUP_KEYS if k in saved]
 
 
-def _notify(user_id: int, title: str, description: str) -> None:
-    """Thông báo hỏng không được làm hỏng thao tác chính."""
+def _notify(user_id: int, title: str, description: str, kind: str = "SYSTEM") -> None:
+    """`kind` là loại thông báo, app dựa vào đó để bấm vào là mở đúng màn. Thông báo hỏng không được làm hỏng thao tác chính."""
     try:
         from app.services.notification_service import NotificationService
         NotificationService.create_notification({
-            "userId": str(user_id), "title": title, "description": description, "notificationType": "SYSTEM",
+            "userId": str(user_id), "title": title, "description": description, "notificationType": kind,
             "icon": "account-group", "iconColor": "#FFFFFF", "borderColor": "#0D9488", "isRead": False,
         })
     except Exception as e:  # noqa: BLE001
@@ -117,15 +117,20 @@ class StoreMemberService:
         db.commit()
         PermissionService.clear_cache(user_id)
         if joined:
-            _notify(user_id, "Bạn đã vào cửa hàng", f"{_shop_name(db.get(User, owner_id))} đã đồng ý. Mở ứng dụng là ghi sổ được ngay.")
+            _notify(user_id, "Bạn đã vào cửa hàng", f"{_shop_name(db.get(User, owner_id))} đã đồng ý. Mở ứng dụng là ghi sổ được ngay.", "STORE_APPROVED")
 
     @classmethod
     def remove_member(cls, db: Session, owner_id: int, member_id: int) -> None:
         row = cls._member_of(db, owner_id, member_id)
-        user_id = row.user_id
+        user_id, waiting = row.user_id, row.status == PENDING
         db.delete(row)
         db.commit()
         PermissionService.clear_cache(user_id)
+        shop = _shop_name(db.get(User, owner_id))
+        if waiting:
+            _notify(user_id, "Yêu cầu vào cửa hàng bị từ chối", f"{shop} chưa nhận yêu cầu của bạn.", "STORE_REMOVED")
+        else:
+            _notify(user_id, "Bạn đã nghỉ ở cửa hàng", f"{shop} đã cho bạn nghỉ. Ứng dụng quay về sổ của riêng bạn.", "STORE_REMOVED")
 
     # ------------------------------------------------------------ Phía nhân viên
     @staticmethod
@@ -171,14 +176,24 @@ class StoreMemberService:
         except IntegrityError:          # bấm hai lần cùng lúc
             db.rollback()
         me = db.get(User, user_id)
-        _notify(owner_id, "Có người xin vào cửa hàng", f"{me.full_name} vừa nhập mã mời. Mở mục Nhân viên để duyệt.")
+        _notify(owner_id, "Có người xin vào cửa hàng", f"{me.full_name} vừa nhập mã mời. Mở mục Nhân viên để duyệt.", "STORE_JOIN_REQUEST")
         return cls.membership(db, user_id)
 
     @staticmethod
     def leave(db: Session, user_id: int) -> None:
-        db.query(StoreMember).filter_by(user_id=user_id).delete()
+        row = db.query(StoreMember).filter_by(user_id=user_id).first()
+        if not row:
+            return
+        owner_id, waiting = row.owner_user_id, row.status == PENDING
+        db.delete(row)
         db.commit()
         PermissionService.clear_cache(user_id)
+        me = db.get(User, user_id)
+        name = me.full_name if me else "Một nhân viên"
+        if waiting:
+            _notify(owner_id, "Đã hủy yêu cầu vào cửa hàng", f"{name} đã hủy yêu cầu vào cửa hàng.", "STORE_STAFF_LEFT")
+        else:
+            _notify(owner_id, "Nhân viên đã rời cửa hàng", f"{name} vừa rời cửa hàng.", "STORE_STAFF_LEFT")
 
 
 def recorded_by(db: Session, owner_id: int, transaction_ids: List[int]) -> Dict[int, str]:

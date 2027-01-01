@@ -13,6 +13,7 @@ from app.configs.jwt import get_current_user_id, require_permission
 from app.configs.settings import settings
 from app.services.ai_usage_service import count_one, require_ai_quota, save_one
 from app.services.data_consent_service import require_data_consent
+from app.services.data_lake_service import DataLakeService
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -29,6 +30,7 @@ def _run_job(user_id: int, image, quality) -> dict:
     if result.get("receipt"):
         notice = count_one(user_id)
         save_one(user_id)
+        DataLakeService.ingest_invoice_scan(user_id, image, result)
         if notice:
             result["usage_notice"] = notice
     return result

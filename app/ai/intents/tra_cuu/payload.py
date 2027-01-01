@@ -3,7 +3,7 @@ import re
 from typing import Any
 
 from app.ai.intents.bao_cao.payload import _fold
-from app.ai.intents.tra_cuu.thoi_gian import resolve_thoi_gian
+from app.ai.intents.tra_cuu.thoi_gian import parse_period, resolve_thoi_gian
 from app.ai.intents.tra_cuu.validator import resolve_loai
 from app.services.period_service import PeriodService
 
@@ -39,6 +39,8 @@ def build_payload(entities: dict[str, Any], text: str = "") -> dict:
         "loai": loai,
         "period_params": period_params,
         "period_label": period_label,
+        # Câu có nói mốc thời gian: hỏi "ai nợ" thì trả người nợ mới trong kỳ, không chỉ số còn nợ
+        "period_said": parse_period(text, today) is not None,
         "customer": entities.get("customer"),
         "supplier": entities.get("supplier"),
         "product": entities.get("product"),

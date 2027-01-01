@@ -2,6 +2,7 @@ import asyncio
 import importlib
 import inspect
 import logging
+import time
 from typing import Any, Optional
 
 from app.ai.core.router import IntentRouter
@@ -106,7 +107,43 @@ class Agent:
         accept_transactions: app hiểu kết quả nhiều giao dịch; app cũ thì được mời nói từng việc.
         source: voice_id / input_method gắn vào từng bản nháp của câu nhiều giao dịch.
         draft_id: sửa lại câu của một phiếu trong câu nhiều giao dịch, giữ nguyên các phiếu khác.
+        Câu đã gọi LLM: kết quả kèm `_timing` (thời gian từng bước), route lấy ra để lưu, không trả về app.
         """
+        from app.utils import db_timing
+
+        steps: dict = {}
+        start = time.perf_counter()
+        db_stats, token = db_timing.start()
+        try:
+            result = await self._run(user_id, text, source, accept_transactions, draft_id, steps)
+        finally:
+            db_timing.stop(token)
+        if isinstance(result, dict) and "llm_ms" in steps:
+            total = (time.perf_counter() - start) * 1000.0
+            steps["handler_ms"] = round(total - sum(steps.values()), 1)
+            steps["total_ms"] = round(total, 1)
+            steps["db_queries"] = db_stats["db_queries"]
+            steps["db_ms"] = round(db_stats["db_ms"], 1)
+            result = {**result, "_timing": steps}
+        return result
+
+    async def _run(
+        self,
+        user_id: int,
+        text: str,
+        source: Optional[dict],
+        accept_transactions: bool,
+        draft_id: Optional[str],
+        steps: dict,
+    ) -> dict:
+        mark = time.perf_counter()
+
+        def _step(name: str) -> None:
+            nonlocal mark
+            now = time.perf_counter()
+            steps[name] = round((now - mark) * 1000.0, 1)
+            mark = now
+
         # 1. Kiểm tra xác nhận nếu có pending confirmation
         normalized_text = text.strip().lower()
         if normalized_text in CONFIRM_WORDS:
@@ -144,6 +181,7 @@ class Agent:
                 "intent": "khac",
                 "message": blocked[1],
             }
+        _step("config_ms")
 
         # 2. Normalization RAG (Kiến trúc mới nhất)
         knowledge = ""
@@ -165,6 +203,7 @@ class Agent:
         input_to_model, sale_price = split_import_sale_price(input_to_model)
         if sale_price is not None:
             input_to_model = mark_import_unit_price(input_to_model, sale_price)
+        _step("normalize_ms")
 
         # 3. LLM Analysis (truyền system_prompt rút gọn theo gói của user nếu có giới hạn)
         pruned_prompt = ai_config.build_system_prompt()
@@ -181,6 +220,8 @@ class Agent:
                 input_to_model,
                 knowledge
             )
+
+        _step("llm_ms")
 
         # 3b. Nhiều giao dịch trong một câu: mỗi giao dịch một bản nháp riêng
         parts = extract_transactions(analysis)
