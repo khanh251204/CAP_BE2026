@@ -211,6 +211,8 @@ def my_permissions(
 ):
     from app.configs.permissions import PERMISSION_CODES
 
+    # App hỏi chính là để biết quyền mới nhất: không trả bản nhớ tạm của worker này
+    PermissionService.clear_cache(int(payload["sub"]))
     access = PermissionService.get_user_access(int(payload["sub"]))
     if not access.exists:
         raise HTTPException(status_code=401, detail="Tài khoản không tồn tại hoặc phiên đăng nhập đã hết hạn")
@@ -219,6 +221,8 @@ def my_permissions(
         # Sổ đang làm việc: app xóa bản lưu trên máy khi số này đổi (vào / rời cửa hàng)
         "store_user_id": access.data_user_id,
         "is_store_owner": access.owner_id is None,
+        # true: app hỏi lại vài giây một lần, chủ duyệt / đổi quyền / cho nghỉ là thấy ngay
+        "watch": access.watched,
         "role": access.role_name,
         "is_admin": access.is_admin,
         # ADMIN có toàn quyền -> trả đủ danh sách để frontend không phải xử lý riêng

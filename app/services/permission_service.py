@@ -29,6 +29,8 @@ from app.services import store_scope
 logger = logging.getLogger(__name__)
 
 CACHE_TTL_SECONDS = 30
+# Nhân viên và người đang chờ duyệt: chủ đổi quyền là các worker khác phải thấy ngay, không chờ hết 30 giây
+STORE_CACHE_TTL_SECONDS = 3
 
 SYSTEM_ROLE_DESCRIPTIONS = {
     "ADMIN": "Quản trị viên toàn hệ thống, toàn quyền cấu hình và quản lý",
@@ -47,6 +49,8 @@ class UserAccess:
     is_locked: bool = False
     # Chủ cửa hàng mà người này đang làm nhân viên; None = làm trên sổ của chính mình
     owner_id: Optional[int] = None
+    # Đang chờ duyệt hoặc đang làm nhân viên: app hỏi lại quyền liên tục
+    watched: bool = False
 
     @property
     def is_admin(self) -> bool:
@@ -78,7 +82,7 @@ class PermissionService:
 
         access = cls._load_access(user_id, db)
         with cls._lock:
-            cls._cache[user_id] = (now + CACHE_TTL_SECONDS, access)
+            cls._cache[user_id] = (now + (STORE_CACHE_TTL_SECONDS if access.watched else CACHE_TTL_SECONDS), access)
         return access
 
     @classmethod
@@ -98,7 +102,8 @@ class PermissionService:
             is_locked = bool(user.lock_until and user.lock_until > datetime.utcnow())
 
             member = cls._membership(db, user_id)
-            if member:
+            waiting = member is not None
+            if member and member.status == "ACTIVE":
                 return cls._staff_access(db, user_id, member, is_locked)
 
             role = user.role_rel
@@ -109,7 +114,7 @@ class PermissionService:
                     return UserAccess(
                         user_id, True, FALLBACK_ROLE,
                         frozenset(DEFAULT_ROLE_PERMISSIONS.get(FALLBACK_ROLE, [])) | OWN_STORE_PERMISSIONS,
-                        is_locked,
+                        is_locked, watched=waiting,
                     )
 
             return UserAccess(
@@ -118,6 +123,7 @@ class PermissionService:
                 str(role.role_name or "").strip().upper(),
                 frozenset(p.code for p in role.permissions) | OWN_STORE_PERMISSIONS,
                 is_locked,
+                watched=waiting,
             )
         finally:
             if own_session:
@@ -127,7 +133,7 @@ class PermissionService:
     def _membership(db: Session, user_id: int):
         from app.models.store_member_model import StoreMember
         try:
-            return db.query(StoreMember).filter_by(user_id=user_id, status="ACTIVE").first()
+            return db.query(StoreMember).filter_by(user_id=user_id).first()
         except (OperationalError, ProgrammingError) as e:   # DB chưa tạo bảng: ai cũng là chủ sổ của mình như trước
             db.rollback()
             logger.warning("[Store] Chưa đọc được bảng Store_Member: %s", type(e).__name__)
@@ -141,7 +147,7 @@ class PermissionService:
         return UserAccess(
             user_id, True, "STAFF",
             frozenset(base) | codes_of(json.loads(member.granted_groups or "[]")),
-            is_locked, member.owner_user_id,
+            is_locked, member.owner_user_id, watched=True,
         )
 
     @classmethod

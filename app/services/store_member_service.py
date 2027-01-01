@@ -117,7 +117,7 @@ class StoreMemberService:
         db.commit()
         PermissionService.clear_cache(user_id)
         if joined:
-            _notify(user_id, "Bạn đã vào cửa hàng", f"{_shop_name(db.get(User, owner_id))} đã đồng ý. Mở lại ứng dụng để bắt đầu ghi sổ.")
+            _notify(user_id, "Bạn đã vào cửa hàng", f"{_shop_name(db.get(User, owner_id))} đã đồng ý. Mở ứng dụng là ghi sổ được ngay.")
 
     @classmethod
     def remove_member(cls, db: Session, owner_id: int, member_id: int) -> None:
