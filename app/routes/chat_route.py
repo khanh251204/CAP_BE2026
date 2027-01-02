@@ -39,6 +39,7 @@ class ReactionOut(BaseModel):
     user_id: int
     name: str
     reaction: Reaction
+    count: int = 1
 
 
 class AttachmentOut(BaseModel):
@@ -61,6 +62,7 @@ class MessageOut(BaseModel):
     created_at: datetime
     reactions: List[ReactionOut] = []
     attachment: Optional[AttachmentOut] = None
+    recalled: bool = False
 
 
 class ConversationOut(BaseModel):
@@ -110,13 +112,19 @@ class ReactCommand(BaseModel):
     action: Literal["react"]
     message_id: int = Field(..., ge=1, le=MAX_ID)
     reaction: Optional[Reaction] = Field(None, description="null = bỏ icon")
+    increment: bool = False
+
+
+class RecallCommand(BaseModel):
+    action: Literal["recall"]
+    message_id: int = Field(..., ge=1, le=MAX_ID)
 
 
 class PingCommand(BaseModel):
     action: Literal["ping"]
 
 
-_command = TypeAdapter(Annotated[Union[SendCommand, ReadCommand, ReactCommand, PingCommand], Field(discriminator="action")])
+_command = TypeAdapter(Annotated[Union[SendCommand, ReadCommand, ReactCommand, RecallCommand, PingCommand], Field(discriminator="action")])
 
 chat_router = APIRouter(prefix="/store/chat", tags=["Store Chat"])
 
@@ -252,7 +260,17 @@ async def _react(conn: Connection, cmd: ReactCommand) -> None:
     def work(db: Session):
         shop = shop_of(db, conn.user_id)
         if shop.owner_id == conn.owner_id:
-            ChatService.react(db, shop, cmd.message_id, cmd.reaction)
+            ChatService.react(db, shop, cmd.message_id, cmd.reaction, increment=cmd.increment)
+
+    await run_in_threadpool(with_db, work)
+    chat_hub.wake()
+
+
+async def _recall(conn: Connection, cmd: RecallCommand) -> None:
+    def work(db: Session):
+        shop = shop_of(db, conn.user_id)
+        if shop.owner_id == conn.owner_id:
+            ChatService.recall(db, shop, cmd.message_id)
 
     await run_in_threadpool(with_db, work)
     chat_hub.wake()
@@ -312,6 +330,8 @@ async def chat_ws(websocket: WebSocket, token: Optional[str] = Query(None)):
                 sent.append(now)
                 if isinstance(cmd, ReactCommand):
                     await _react(conn, cmd)
+                elif isinstance(cmd, RecallCommand):
+                    await _recall(conn, cmd)
                 else:
                     await _send(conn, cmd)
             except HTTPException as e:

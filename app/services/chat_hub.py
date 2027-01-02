@@ -130,7 +130,11 @@ class ChatHub:
         self._seen.extend(r["message_id"] for r in messages)
         self._seen_reactions.extend(c["key"] for c in changes if c["key"] not in seen_reactions)
         events = [("MESSAGE", r, {k: v for k, v in r.items() if k != "owner_id"}) for r in messages]
-        events += [("REACTION", c, {"message_id": mid, "reactions": icons[mid]}) for mid, c in changed.items()]
+        events += [
+            ("RECALLED", c, {"message_id": mid}) if c.get("recalled")
+            else ("REACTION", c, {"message_id": mid, "reactions": icons[mid]})
+            for mid, c in changed.items()
+        ]
         if events:
             await asyncio.gather(*(self._push(c, events, people[c.owner_id]) for c in list(self._conns) if c.owner_id in people))
 

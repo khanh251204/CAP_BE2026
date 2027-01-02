@@ -22,6 +22,8 @@ GROUP_MIN_STAFF = 2
 MAX_LENGTH = 1000
 GROUP = 0       # peer_user_id của nhóm chung trong Chat_Read
 GROUP_TITLE = "Nhóm chung"
+RECALLED_CONTENT = "__VOICECASH_RECALLED__"
+RECALLED_LABEL = "Tin nhắn đã được thu hồi"
 # App báo mỗi phút; ghi DB thưa hơn số lần app hỏi
 PRESENCE_WRITE_SECONDS = 30
 
@@ -100,6 +102,25 @@ def _rows(db: Session) -> Query:
     return db.query(ChatMessage, User.full_name).join(User, User.user_id == ChatMessage.sender_user_id)
 
 
+def _parse_reaction(raw: Optional[str]) -> tuple[Optional[str], int]:
+    if not raw:
+        return None, 0
+    if ":" in raw:
+        kind, _, num = raw.partition(":")
+        try:
+            return kind, max(1, min(int(num), 99))
+        except ValueError:
+            return kind, 1
+    return raw, 1
+
+
+def _encode_reaction(kind: Optional[str], count: int) -> Optional[str]:
+    if not kind or count <= 0:
+        return None
+    capped = min(count, 99)
+    return kind if capped == 1 else f"{kind}:{capped}"
+
+
 def reactions_of(db: Session, message_ids: Iterable[int]) -> Dict[int, List[Dict[str, Any]]]:
     ids = list(message_ids)
     out: Dict[int, List[Dict[str, Any]]] = {i: [] for i in ids}
@@ -110,7 +131,9 @@ def reactions_of(db: Session, message_ids: Iterable[int]) -> Dict[int, List[Dict
             .order_by(ChatReaction.updated_at).all()
         )
         for r, name in rows:
-            out[r.message_id].append({"user_id": r.user_id, "name": name, "reaction": r.reaction})
+            kind, count = _parse_reaction(r.reaction)
+            if kind:
+                out[r.message_id].append({"user_id": r.user_id, "name": name, "reaction": kind, "count": count})
     return out
 
 
@@ -126,10 +149,15 @@ def attachments_of(db: Session, message_ids: Iterable[int]) -> Dict[int, Dict[st
 
 def to_dict(m: ChatMessage, sender_name: str, reactions: Iterable[Dict[str, Any]] = (),
             attachment: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    recalled = m.content == RECALLED_CONTENT
     return {
         "message_id": m.message_id, "sender_id": m.sender_user_id, "sender_name": sender_name,
-        "recipient_id": m.recipient_user_id, "client_id": m.client_id, "content": m.content,
-        "created_at": m.created_at, "reactions": list(reactions), "attachment": attachment,
+        "recipient_id": m.recipient_user_id, "client_id": m.client_id,
+        "content": RECALLED_LABEL if recalled else m.content,
+        "created_at": m.created_at,
+        "reactions": [] if recalled else list(reactions),
+        "attachment": None if recalled else attachment,
+        "recalled": recalled,
     }
 
 
@@ -256,17 +284,22 @@ class ChatService:
                 db.rollback()
 
     @staticmethod
-    def react(db: Session, shop: Shop, message_id: int, reaction: Optional[str]) -> None:
-        """Mỗi người một icon mỗi tin. reaction trống = bỏ icon."""
+    def react(db: Session, shop: Shop, message_id: int, reaction: Optional[str], increment: bool = False) -> None:
+        """Thả icon vào tin. increment=True: bấm lặp để cộng thêm lượt (tối đa 99). reaction trống = bỏ icon."""
         _visible(db, shop, message_id)
         for _ in range(2):
             row = db.get(ChatReaction, (message_id, shop.me))
-            if (row.reaction if row else None) == reaction:
+            cur_kind, cur_count = _parse_reaction(row.reaction if row else None)
+            if increment and reaction:
+                next_val = _encode_reaction(reaction, (cur_count + 1) if cur_kind == reaction else 1)
+            else:
+                next_val = _encode_reaction(reaction, 1)
+            if (row.reaction if row else None) == next_val:
                 return
             if row is None:
                 row = ChatReaction(message_id=message_id, user_id=shop.me, owner_user_id=shop.owner_id)
                 db.add(row)
-            row.reaction, row.updated_at = reaction, datetime.now()
+            row.reaction, row.updated_at = next_val, datetime.now()
             try:
                 db.commit()
                 return
@@ -274,8 +307,36 @@ class ChatService:
                 db.rollback()
 
     @staticmethod
+    def recall(db: Session, shop: Shop, message_id: int) -> None:
+        """Thu hồi tin nhắn của chính mình. Xóa tệp đính kèm, cảm xúc và đánh dấu thay đổi để các máy cập nhật ngay."""
+        m = db.query(ChatMessage).filter_by(message_id=message_id, owner_user_id=shop.owner_id).first()
+        if not m:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy tin nhắn này.")
+        if m.sender_user_id != shop.me:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Chỉ thu hồi được tin nhắn của chính bạn.")
+        if m.content == RECALLED_CONTENT:
+            return
+        m.content = RECALLED_CONTENT
+        att = db.get(ChatAttachment, message_id)
+        if att is not None:
+            from app.services import chat_media
+            chat_media.discard(att.file_name)
+            db.delete(att)
+        # Xoá cảm xúc hiện có và ghi mốc updated_at trên dòng của người gửi để mọi worker phát sự kiện RECALLED
+        now = datetime.now()
+        db.query(ChatReaction).filter(ChatReaction.message_id == message_id).update(
+            {ChatReaction.reaction: None, ChatReaction.updated_at: now}, synchronize_session=False
+        )
+        row = db.get(ChatReaction, (message_id, shop.me))
+        if row is None:
+            db.add(ChatReaction(message_id=message_id, user_id=shop.me, owner_user_id=shop.owner_id, reaction=None, updated_at=now))
+        else:
+            row.reaction, row.updated_at = None, now
+        db.commit()
+
+    @staticmethod
     def reactions_since(db: Session, after: datetime, owner_ids: Iterable[int], limit: int = 500) -> List[Dict[str, Any]]:
-        """Các lần đổi icon từ mốc này, mỗi dòng kèm toàn bộ icon hiện có của tin."""
+        """Các lần đổi icon (hoặc thu hồi tin) từ mốc này."""
         rows = (
             db.query(ChatReaction, ChatMessage).join(ChatMessage, ChatMessage.message_id == ChatReaction.message_id)
             .filter(ChatReaction.owner_user_id.in_(list(owner_ids)), ChatReaction.updated_at >= after)
@@ -284,6 +345,7 @@ class ChatService:
         return [{
             "key": (r.message_id, r.user_id, r.updated_at), "owner_id": m.owner_user_id, "message_id": m.message_id,
             "sender_id": m.sender_user_id, "recipient_id": m.recipient_user_id,
+            "recalled": m.content == RECALLED_CONTENT,
         } for r, m in rows]
 
     @staticmethod
