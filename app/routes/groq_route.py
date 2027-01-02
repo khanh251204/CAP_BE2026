@@ -637,17 +637,20 @@ async def confirm_action(
     if not is_success:
         _attach_error_message(result)
         if voice_id:
-            try:
-                from app.services.voice_record_service import mark_voice_record_rejected
-                await asyncio.to_thread(
-                    mark_voice_record_rejected,
-                    db=db,
-                    voice_id=voice_id,
-                    user_id=current_user_id,
-                    reason=result.get("message") if isinstance(result, dict) else "Xác nhận giao dịch không thành công"
-                )
-            except Exception as ex:
-                logger.warning(f"Lỗi đánh dấu voice record rejected: {ex}")
+            def _sync_mark_rejected():
+                try:
+                    from app.configs.database import SessionLocal
+                    from app.services.voice_record_service import mark_voice_record_rejected
+                    with SessionLocal() as rej_db:
+                        mark_voice_record_rejected(
+                            db=rej_db,
+                            voice_id=voice_id,
+                            user_id=current_user_id,
+                            reason=result.get("message") if isinstance(result, dict) else "Xác nhận giao dịch không thành công"
+                        )
+                except Exception as ex:
+                    logger.warning(f"Lỗi đánh dấu voice record rejected: {ex}", exc_info=True)
+            await asyncio.to_thread(_sync_mark_rejected)
         return result
 
     # Tool công nợ (ghi nợ / thu nợ / trả nợ) trả về dữ liệu không có `success`
@@ -663,40 +666,46 @@ async def confirm_action(
     # ========================================================
     tx_id = None
     if isinstance(result, dict):
-        tx_id = result.get("transaction_id") or result.get("data", {}).get("transaction_id")
+        data_field = result.get("data")
+        tx_id = result.get("transaction_id") or (
+            data_field.get("transaction_id") if isinstance(data_field, dict) else None
+        )
 
     def _sync_post_confirm():
+        from app.configs.database import SessionLocal
         DataLakeService.ingest_invoice_confirmation(current_user_id, ai_result, {**payload, "intent": intent}, tx_id)
         if voice_id:
             try:
                 from app.services.voice_record_service import link_voice_record_to_transaction
-                link_voice_record_to_transaction(
-                    db=db,
-                    voice_id=voice_id,
-                    transaction_id=tx_id,
-                    user_id=current_user_id,
-                    status="SUCCESS",
-                    keep_first=bool(draft_id),
-                )
+                with SessionLocal() as post_db:
+                    link_voice_record_to_transaction(
+                        db=post_db,
+                        voice_id=voice_id,
+                        transaction_id=tx_id,
+                        user_id=current_user_id,
+                        status="SUCCESS",
+                        keep_first=bool(draft_id),
+                    )
             except Exception as e:
-                logger.warning(f"Lỗi liên kết voice record: {e}")
+                logger.warning(f"Lỗi liên kết voice record {voice_id}: {e}", exc_info=True)
 
         # Ghi nhận User Correction Feedback vào MySQL & Data Lake nếu có thay đổi
         if correction_diff and (correction_diff.get("ai") or correction_diff.get("correction")):
             try:
                 from app.services.user_correction_service import UserCorrectionService
-                UserCorrectionService.save_user_correction(
-                    db=db,
-                    voice_record_id=voice_id,
-                    transaction_id=tx_id,
-                    user_id=current_user_id,
-                    ai_result=ai_result,
-                    corrected_result=payload,
-                    diff=correction_diff,
-                    correction_type=correction_type,
-                )
+                with SessionLocal() as corr_db:
+                    UserCorrectionService.save_user_correction(
+                        db=corr_db,
+                        voice_record_id=voice_id,
+                        transaction_id=tx_id,
+                        user_id=current_user_id,
+                        ai_result=ai_result,
+                        corrected_result=payload,
+                        diff=correction_diff,
+                        correction_type=correction_type,
+                    )
             except Exception as uce:
-                logger.warning(f"Lỗi lưu UserCorrection DB: {uce}")
+                logger.warning(f"Lỗi lưu UserCorrection DB: {uce}", exc_info=True)
 
             try:
                 DataLakeService.save_correction_feedback(
